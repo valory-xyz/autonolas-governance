@@ -53,7 +53,6 @@ const OUTER = {
     "0x3dbb202b": "sendMessage(address,bytes,uint32)",
     "0x679b6ded": "createRetryableTicket(address,uint256,uint256,address,address,uint256,uint256,bytes)",
 };
-const WRAP = { "0xd3042d2b": "processMessageFromSource(bytes)", "0xcd9e30d9": "processMessageFromForeign(bytes)" };
 const INNER = {
     "0x8456cb59": "pause()",
     "0xce5494bb": "migrate(address)",
@@ -158,7 +157,7 @@ const proposeData = new ethers.utils.Interface([
 let _cid = 0;
 const cp = (v, big) => {
     const id = "cp" + _cid++;
-    return `<button class="cpb" data-t="${id}">copy</button> <code id="${id}"${big ? ' class="cd"' : ""}>${esc(v)}</code>`;
+    return `<button class="cpb" data-t="${id}">copy</button> <code id="${id}"${big ? " class=\"cd\"" : ""}>${esc(v)}</code>`;
 };
 
 const body = entries.map((e) => {

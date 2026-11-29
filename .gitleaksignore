@@ -69,3 +69,5 @@ bbdf1f63af520cbcf4df1ba814772edb23fa1558:scripts/deployment/globals_mainnet.json
 b384a724abc63e42d374e23bfcd443bc2cad9074:scripts/proposals/proposal_11/Proposal11Activation.s.sol:generic-api-key:96
 b384a724abc63e42d374e23bfcd443bc2cad9074:scripts/proposals/proposal_11/Proposal11Activation.s.sol:generic-api-key:97
 65bda88a7711c53d86cedd5fdf756c710b03a800:scripts/proposals/proposal_16/Proposal16Robinhood.s.sol:generic-api-key:96
+449f7f49acb236c8d5697cf1d2f2d0b405159f5c:scripts/proposals/proposal_20/Proposal20.s.sol:generic-api-key:15
+449f7f49acb236c8d5697cf1d2f2d0b405159f5c:test/proposals/Proposal20ForkL1.t.sol:generic-api-key:23

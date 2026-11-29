@@ -95,7 +95,7 @@ const proposeData = new ethers.utils.Interface([
 let _cid = 0;
 const cp = (v, big) => {
     const id = "cp" + _cid++;
-    return `<button class="cpb" data-t="${id}">copy</button> <code id="${id}"${big ? ' class="cd"' : ""}>${esc(v)}</code>`;
+    return `<button class="cpb" data-t="${id}">copy</button> <code id="${id}"${big ? " class=\"cd\"" : ""}>${esc(v)}</code>`;
 };
 
 const body = entries
