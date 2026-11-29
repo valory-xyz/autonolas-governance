@@ -26,14 +26,15 @@ node scripts/proposals/proposal_19/annotate.js "Proposal 19 — L2 staking dispe
 git diff --exit-code scripts/proposals/proposal_19/proposal_19.html   # clean
 ```
 
-## Fork test
+## Fork tests
+
+### L1 dispatch
 
 | Test | Fork | Pinned block | Block hash | Result |
 |---|---|---|---|---|
 | `Proposal19ForkL1` | Ethereum | `26500400` | `0x71ee2791057c8793db1a55b6d3644c6867798858164b0e230bde635b4e51f4d7` | PASS |
 
 ```
-ETH_RPC_URL=<rpc> forge test --match-contract Proposal19ForkL1 -vv
 [PASS] test_execute_L1()
   all 10 entries executed as the Timelock without reverting;
   6 mediator bridge calls accepted (FxRoot, AMB, 4x OP-stack L1CDM);
@@ -41,12 +42,31 @@ ETH_RPC_URL=<rpc> forge test --match-contract Proposal19ForkL1 -vv
   Timelock spent exactly 420000000000000 wei (= sum of the 4 ticket values).
 ```
 
+### Destination (L2) legs — `Proposal19L2Legs`, forked at latest per chain (2026-11-29)
+
+Each leg takes the EXACT bytes the bridge would deliver out of `buildProposal()`, delivers them from that
+chain's bridge predeploy (source governor mocked to the Timelock), and asserts the migration end state. Each
+leg also asserts the **old dispenser's live OLAS balance == the committed restore amount** (the re-verify), and
+that `migrate` is **not blocked by queued/in-flight state** (it succeeds) — so this suite doubles as the amount
+re-verification and the nothing-in-flight check. Re-run immediately before executing.
+
+| Leg | Route | Result | End state asserted |
+|---|---|---|---|
+| `test_polygon` | FxRoot → FxGovernorTunnel | PASS | old paused+emptied; new holds 98,400.9117 OLAS; withheld synced to dust |
+| `test_gnosis` | AMB → HomeMediator | PASS | old paused+emptied; new holds 2,666,270.9086 OLAS; withheld armed (request/relay) |
+| `test_optimism` | OP-stack L1CDM | PASS | old paused+emptied; new holds 224,731.6378 OLAS; withheld synced to dust |
+| `test_base` | OP-stack L1CDM | PASS | old paused+emptied; new holds 1,379,805.7863 OLAS; withheld synced to dust |
+| `test_celo` | OP-stack L1CDM | PASS | old paused+emptied; new holds 724.8032 OLAS; withheld synced to dust |
+| `test_mode` | OP-stack L1CDM | PASS | old paused+emptied; new holds 703,245.0272 OLAS; withheld synced to dust |
+| `test_arbitrum_migrate_and_restore` | aliased Timelock (tickets 6–8) | PASS | old paused+emptied; new holds 724.8032 OLAS; withheld restored; ticket 9 is `syncWithheldAmount` |
+
 ### Simulation boundaries
 
-- `Proposal19ForkL1` validates the **L1 dispatch** only (the entrypoints accept the messages and the funded
-  tickets). It does **not** exercise real L1→L2 delivery or the destination batches.
-- **Destination (L2) leg fork tests are pending** (see README) — one per bridge family, replaying the builder's
-  exact bridged batch on the forked destination chain and asserting pause/migrate/withheld-restore end state.
-  These, plus the full Governor `execute()` simulation, run before submission (proposal checklist step 4).
-- The per-chain restore amounts are Phase-0 reads and **must be re-verified against live balances immediately
-  before execution** — the setter stores them without reading the token balance.
+- The destination legs mock the source-governor check (`xDomainMessageSender` / `messageSender` /
+  `processMessageFromRoot` sender) to the Timelock and deliver the builder's bytes directly from the bridge
+  predeploy; they do not exercise real L1→L2 finalisation or the bridge's gas-forward budget.
+- **Arbitrum:** the fork test delivers `pause`/`migrate`/`updateWithheldAmountMaintenance` (tickets 6–8) and
+  checks ticket 9 structurally. Ticket 9's `syncWithheldAmount` sends its L2→L1 message through the `ArbSys`
+  precompile (`0x64`), which forge does not emulate on an Arbitrum fork; it is the same `syncWithheldAmount`
+  exercised on the OP-stack legs, and its ArbSys send is validated operationally on redemption.
+- The full Governor `execute()` simulation through the Governor + Timelock runs before submission (checklist step 4).

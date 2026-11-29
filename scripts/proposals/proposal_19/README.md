@@ -45,27 +45,31 @@ ETH_RPC_URL=<rpc> forge test --match-contract Proposal19ForkL1 -vv    # execute 
 - **`Proposal19ForkL1`** (Ethereum fork): executes all ten entries as the Timelock, asserts none reverts and the
   Timelock spends exactly `sum(values)` on the four Arbitrum tickets. Covers the **L1 dispatch** side — the bridge
   entrypoints accept the messages and the Inbox accepts the funded tickets. ✅
+- **`Proposal19L2Legs`** (one fork per chain, at latest): replays the builder's exact bridged batch on each
+  destination chain (source governor mocked to the Timelock) and asserts the end state — old dispenser
+  **paused + emptied**, new dispenser **holds the migrated balance**, `withheldAmount` set (synced to dust, or
+  armed on Gnosis). Every leg also asserts the **old dispenser's live OLAS balance == the committed restore
+  amount** and that `migrate` is **not blocked by queued/in-flight state**, so this suite doubles as the amount
+  re-verification and the nothing-in-flight check. All seven legs pass. ✅ (Arbitrum delivers tickets 6–8 and
+  checks ticket 9 structurally — its `syncWithheldAmount` uses the `ArbSys` precompile, not forkable; see
+  TEST_RECORD.)
 
-### Pending before submission — destination (L2) leg tests
-One fork test per bridge family that replays the builder's exact bridged batch on the destination chain
-(impersonating the mediator) and asserts the end state: old dispenser `paused` + `migrate` moved the balance, new
-dispenser `withheldAmount` == the restored figure, and the sync is dispatched. Model on
-`test/proposals/Proposal14L2Legs.t.sol`. (OP-stack covers Optimism/Base/Celo/Mode; plus Polygon FxPortal, Gnosis
-AMB request-arm, and the Arbitrum tickets.)
+**Re-run `Proposal19L2Legs` immediately before executing** — it re-confirms every restore amount against live
+balances and that nothing is in flight.
 
 ## Sequencing & pre-execution gates
 
 1. **Executes after the paused-old-stack state is established** (the prior maintenance proposal that pauses L1
    staking-incentive distribution). Needed so no new staking batch bridges to an L2 mid-migration.
-2. **"Nothing in flight" per chain:** confirm every batch the old L1 processor sent has landed (no queued requests)
-   before executing — `migrate` is one-way and late legs would land on the dead dispenser. Phase-0: balances equal
-   the withheld totals, so there is no un-withheld (queued) OLAS; re-confirm at execution.
-3. **Re-verify the restore amounts** (above) against live balances.
-4. **Fund the Timelock** with ≥ `sum(values)` for the Arbitrum tickets.
-5. **Arbitrum:** the operator redeems the four tickets **in order** (pause → migrate → restore → sync) within the
+2. **"Nothing in flight" + restore amounts:** the `Proposal19L2Legs` suite migrates on a live fork of each chain
+   and asserts the old balance == the committed restore amount, so a passing run confirms both that nothing is
+   queued/in-flight blocking `migrate` and that every restore amount is current. **Re-run it immediately before
+   executing** (balances equal the withheld totals today, with no un-withheld queued OLAS).
+3. **Fund the Timelock** with ≥ `sum(values)` for the Arbitrum tickets.
+4. **Arbitrum:** the operator redeems the four tickets **in order** (pause → migrate → restore → sync) within the
    7-day retryable window. An out-of-order auto-redeem reverts and buffers; a ticket that expires leaves that OLAS
    safely on the old Arbitrum dispenser.
-6. **Gnosis:** entry 1 arms `requestWithheldAmountSync`; run the permissionless `relayWithheldAmountSync` on the new
+5. **Gnosis:** entry 1 arms `requestWithheldAmountSync`; run the permissionless `relayWithheldAmountSync` on the new
    Gnosis dispenser separately once the AMB is idle (it reports `withheldAmount` at relay time, which entry 1 set).
 
 Each sync reports the migrated withheld amount to the Ethereum Dispenser's `mapChainIdWithheldAmounts`, so that
