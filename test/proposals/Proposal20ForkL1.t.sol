@@ -20,7 +20,7 @@ interface ITreasury {
 /// Run: cd <repo> && ETH_RPC_URL=<rpc> forge test --match-contract Proposal20ForkL1 -vv
 contract Proposal20ForkL1 is Test {
     address constant TIMELOCK      = 0x3C1fF68f5aa342D296d4DEe4Bb1cACCA912D95fE;
-    address constant TOKENOMICS    = 0xc096362fa6f4A4B1a9ea68b1043416f3381ce300;
+    address constant TOKENOMICS    = 0xc096362fa6f4A4B1a9ea68b1043416f3381ce300; // gitleaks:allow - public TokenomicsProxy address, not a secret
     address constant TREASURY      = 0xa0DA53447C0f6C4987964d8463da7e6628B30f82;
     address constant OLD_DISPENSER = 0x5650300fCBab43A0D7D02F8Cb5d0f039402593f0;
     address constant NEW_PROXY     = 0x78Bd94F48CAe623CC74828eCbFEBE3bDF428D83D;

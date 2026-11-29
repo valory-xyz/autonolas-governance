@@ -84,6 +84,20 @@ const proposalId = ethers.utils.keccak256(
     abi.encode(["address[]", "uint256[]", "bytes[]", "bytes32"], [targets, values, calldatas, descriptionHash])
 );
 
+// Full propose() calldata for the Safe Transaction Builder (custom-data mode).
+const GOVERNOR = "0x060D0CBdDFb0498d610E2EF55C01516B5B1251E6";
+const proposeData = new ethers.utils.Interface([
+    "function propose(address[] targets,uint256[] values,bytes[] calldatas,string description)",
+]).encodeFunctionData("propose", [targets, values, calldatas, description]);
+
+// A copy-exact field: the <code> holds only the value (no surrounding whitespace), and the button
+// copies its textContent verbatim, so a paste into the Safe Transaction Builder carries no whitespace.
+let _cid = 0;
+const cp = (v, big) => {
+    const id = "cp" + _cid++;
+    return `<button class="cpb" data-t="${id}">copy</button> <code id="${id}"${big ? ' class="cd"' : ""}>${esc(v)}</code>`;
+};
+
 const body = entries
     .map((e) => {
         const d = decodeEntry(e);
@@ -97,7 +111,7 @@ ${d.rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join("\n")}
     })
     .join("\n");
 
-const html = `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>
+let html = `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title>
 <style>
 :root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--acc:#0b5;--warnc:#b00;--line:#e3e3e3;--code:#f6f6f6}
 @media(prefers-color-scheme:dark){:root{--bg:#121212;--fg:#e8e8e8;--mut:#9a9a9a;--acc:#4c9;--warnc:#f77;--line:#333;--code:#1c1c1c}}
@@ -113,6 +127,7 @@ code,.addr,.sel,.val{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;fon
 .box{border-left:3px solid var(--acc);background:var(--code);padding:.6rem .9rem;margin:1rem 0;border-radius:0 4px 4px 0}
 details{border:1px solid var(--line);border-radius:6px;padding:.5rem .75rem;margin:.75rem 0}
 summary{cursor:pointer;font-weight:600}
+.cpb{font:11px/1 ui-monospace,monospace;padding:.15rem .4rem;margin-right:.35rem;border:1px solid var(--line);border-radius:4px;background:var(--code);color:var(--fg);cursor:pointer}.cpb:hover{border-color:var(--acc)}
 .meta{color:var(--mut);font-size:.9em}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code);padding:.75rem;border-radius:4px}
 </style>
@@ -135,15 +150,33 @@ unchanged. Total ETH value is <strong>0</strong>.</div>
 
 ${body}
 
-<details><summary>propose() arrays</summary>
-<pre>targets:    ${esc(JSON.stringify(targets, null, 2))}
+<details open><summary><strong>Safe Transaction Builder</strong> &mdash; copy straight in (no whitespace)</summary>
+<p class="meta">New transaction &rarr; enter custom data. The proposal carries <strong>no ETH</strong> (value 0); fund the executor separately if the proposal needs it at execution.</p>
+<table>
+<tr><th>to (GovernorOLAS)</th><td>${cp(GOVERNOR)}</td></tr>
+<tr><th>value (wei)</th><td>${cp("0")}</td></tr>
+<tr><th>data (propose calldata)</th><td>${cp(proposeData, true)}</td></tr>
+</table>
+<p class="meta">Or, with the ABI method <code>propose(address[],uint256[],bytes[],string)</code>, these compact inputs:</p>
+<table>
+<tr><th>targets</th><td>${cp(JSON.stringify(targets))}</td></tr>
+<tr><th>values</th><td>${cp(JSON.stringify(values))}</td></tr>
+<tr><th>calldatas</th><td>${cp(JSON.stringify(calldatas), true)}</td></tr>
+<tr><th>description</th><td>${cp(description, true)}</td></tr>
+</table>
+</details>
+`;
 
-values:     ${esc(JSON.stringify(values))}
-
-calldatas:  ${esc(JSON.stringify(calldatas, null, 2))}</pre></details>
-
-<details><summary>description (must match the builder constant byte-for-byte)</summary>
-<pre>${esc(description)}</pre></details>
+html += `<script>
+document.querySelectorAll(".cpb").forEach(function (b) {
+  b.addEventListener("click", function () {
+    var el = document.getElementById(b.dataset.t);
+    navigator.clipboard.writeText(el.textContent).then(function () {
+      var o = b.textContent; b.textContent = "copied"; setTimeout(function () { b.textContent = o; }, 1200);
+    });
+  });
+});
+</script>
 `;
 
 const outPath = path.join(dir, path.basename(dir) + ".html");

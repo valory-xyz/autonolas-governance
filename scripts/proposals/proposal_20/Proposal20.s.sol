@@ -12,7 +12,7 @@ import {Script, console2} from "forge-std/Script.sol";
 ///      c) DispenserProxy.setPauseState(Unpaused=0) — unpause the Dispenser proxy.
 contract Proposal20 is Script {
     // ---- L1 targets ----
-    address internal constant TOKENOMICS      = 0xc096362fa6f4A4B1a9ea68b1043416f3381ce300;
+    address internal constant TOKENOMICS      = 0xc096362fa6f4A4B1a9ea68b1043416f3381ce300; // gitleaks:allow - public TokenomicsProxy address, not a secret
     address internal constant TREASURY        = 0xa0DA53447C0f6C4987964d8463da7e6628B30f82;
     address internal constant DISPENSER_PROXY = 0x78Bd94F48CAe623CC74828eCbFEBE3bDF428D83D;
 
