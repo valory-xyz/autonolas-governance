@@ -23,6 +23,12 @@ const ADDR = {
     "0x1ac1181fc4e4f877963680587aeaa2c90d7ebb95": { label: "Celo L1CrossDomainMessenger", chain: 1 },
     "0x95bdca6c8edeb69c98bd5bd17660bacef1298a6f": { label: "Mode L1CrossDomainMessenger", chain: 1 },
     "0x4dbd4fc535ac27206064b68ffcf827b0a60bab3f": { label: "Arbitrum Inbox (L1)", chain: 1 },
+    "0x1a07cc4bd17e0118bdb54d70990d2158abad7a2d": { label: "Robinhood Inbox (L1)", chain: 1 },
+    "0xc40c79c275f3fa1f3f4c723755c81ed2d53a8d81": { label: "OLD RobinhoodTargetDispenserL2", chain: 4663 },
+    "0xb4096d181c08ddf75f1a63918cca0d1023c4e6c7": { label: "LEGACY CeloTargetDispenserL2 (wrapped OLAS)", chain: 42220 },
+    "0xacffae8e57ec6e394eb1b41939a8cf7892dbdc51": { label: "Wormhole-wrapped OLAS (Celo)", chain: 42220 },
+    "0x796dff6d74f3e27060b71255fe517bfb23c93eed": { label: "Wormhole Token Bridge (Celo)", chain: 42220 },
+    "0x51eb65012ca5ceb07320c497f4151ac207fea4e0": { label: "OLAS Burner (Ethereum)", chain: 1 },
     // L2 mediators (own both old and new dispenser)
     "0x9338b5153ae39bb89f50468e608ed9d764b755fd": { label: "FxGovernorTunnel (Polygon) / OptimismMessenger (Mode)" },
     "0x15bd56669f57192a97df41a2aa8f4403e9491776": { label: "HomeMediator (Gnosis L2)", chain: 100 },
@@ -44,7 +50,7 @@ const ADDR = {
     "0x5050c577583d25ff9c9492a39e8d1b94028ffa55": { label: "NEW OptimismTargetDispenserL2", chain: 10 },
     "0x6d8cbebcad7397c63347d44448147db05e7d17b0": { label: "NEW BaseTargetDispenserL2", chain: 8453 },
     "0x6f121552765424f0b2331b541c0938480ca314db": { label: "NEW CeloTargetDispenserL2", chain: 42220 },
-    "0x90b8e448ca219c01e1516d11aa49442674855c94": { label: "NEW ModeTargetDispenserL2", chain: 34443 },
+    "0x90b8e448ca219c01e1516d11aa49442674855c94": { label: "NEW Mode/Robinhood TargetDispenserL2" },
     "0x820ca542d5876fdef240584f6f3924852d527fed": { label: "NEW ArbitrumTargetDispenserL2", chain: 42161 },
 };
 const OUTER = {
@@ -59,11 +65,14 @@ const INNER = {
     "0x32cbdd21": "updateWithheldAmountMaintenance(uint256)",
     "0x7424ddc8": "syncWithheldAmount(bytes)",
     "0xf77bc059": "requestWithheldAmountSync(bytes)",
+    "0x095ea7b3": "approve(address,uint256)",
+    "0x0f5287b0": "transferTokens(address,uint256,uint16,bytes32,uint256,uint32)",
 };
 const EXPLORER = {
     1: "https://etherscan.io/address/", 100: "https://gnosisscan.io/address/", 137: "https://polygonscan.com/address/",
     10: "https://optimistic.etherscan.io/address/", 8453: "https://basescan.org/address/",
     42161: "https://arbiscan.io/address/", 42220: "https://celoscan.io/address/", 34443: "https://explorer.mode.network/address/",
+    4663: "https://robinhoodchain.blockscout.com/address/",
 };
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const addrSpan = (a, chain) => {
@@ -99,6 +108,14 @@ function innerCallRow(idx, target, data, chain) {
     } else if (sel === "0x32cbdd21") {
         const [amt] = abi.decode(["uint256"], "0x" + data.slice(10));
         extra = `<br>&nbsp;&nbsp;withheldAmount = <span class="val">${amt.toString()}</span> <span class="lbl">// ${ethers.utils.formatEther(amt)} OLAS</span>`;
+    } else if (sel === "0x095ea7b3") {
+        const [sp, amt] = abi.decode(["address", "uint256"], "0x" + data.slice(10));
+        extra = `<br>&nbsp;&nbsp;spender ${addrSpan(sp, chain)}<br>&nbsp;&nbsp;amount <span class="val">${amt.toString()}</span> <span class="lbl">// ${ethers.utils.formatEther(amt)} wrapped OLAS</span>`;
+    } else if (sel === "0x0f5287b0") {
+        const [tok, amt, rc, recip] = abi.decode(["address", "uint256", "uint16", "bytes32"], "0x" + data.slice(10));
+        const recipAddr = "0x" + recip.slice(26);
+        extra = `<br>&nbsp;&nbsp;token ${addrSpan(tok, chain)}<br>&nbsp;&nbsp;amount <span class="val">${amt.toString()}</span> <span class="lbl">// ${ethers.utils.formatEther(amt)} OLAS</span>` +
+            `<br>&nbsp;&nbsp;recipientChain <span class="val">${rc}</span> <span class="lbl">// ${rc === 2 ? "Ethereum" : "?"}</span><br>&nbsp;&nbsp;recipient ${addrSpan(recipAddr, 1)}`;
     }
     return `<tr><th>call[${idx}]</th><td>${addrSpan(target, chain)}<br>&nbsp;&nbsp;<span class="sel">${esc(sel)}</span> <span class="lbl">// ${esc(sig)}</span>${extra}</td></tr>`;
 }

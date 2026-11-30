@@ -12,10 +12,10 @@ import {Proposal19} from "../../scripts/proposals/proposal_19/Proposal19.s.sol";
 /// Run: cd <repo> && forge test --match-contract Proposal19Artifacts -vv
 contract Proposal19Artifacts is Test {
     // Committed values — must match README.md / proposal_19.html / the submitted proposal.
-    bytes32 constant EXPECTED_PROPOSAL_ID = 0xc07e6717b231dcc62a8b63df62dc43f9b61432912a86d598e60100df70797c00;
-    bytes32 constant EXPECTED_DESC_HASH   = 0xdde908547b31b8436ebcad2f019d29e7c53853335b4cfd654662cc8f79ca4e5a;
-    // 4 Arbitrum retryable tickets, each maxSubmissionCost(90e12) + gasLimit(3e5)*maxFeePerGas(5e7).
-    uint256 constant EXPECTED_TOTAL_VALUE = 420000000000000;
+    bytes32 constant EXPECTED_PROPOSAL_ID = 0xede4f49d7410554bd9bed94a20d5e906a41a210af87c72b5e5b2d308de4c2859;
+    bytes32 constant EXPECTED_DESC_HASH   = 0x41bfb0406e08bf379f0bc1776757b3ec144c1e87035546e6e1db0deba5c75907;
+    // 8 retryable tickets (Arbitrum + Robinhood), each maxSubmissionCost(90e12) + gasLimit(3e5)*maxFeePerGas(5e7).
+    uint256 constant EXPECTED_TOTAL_VALUE = 840000000000000;
 
     string constant DIR = "scripts/proposals/proposal_19/";
 
@@ -32,7 +32,7 @@ contract Proposal19Artifacts is Test {
         // 2) each calldata.json entry == builder entry, AND the arrays are the same length (so an
         //    appended entry in calldata.json cannot slip past the 0..9 loop).
         string memory json = vm.readFile(string.concat(DIR, "calldata.json"));
-        assertEq(t.length, 10, "unexpected builder entry count");
+        assertEq(t.length, 15, "unexpected builder entry count");
         assertEq(_count(json, "\"target\""), t.length, "calldata.json entry count != builder");
         uint256 total;
         for (uint256 i; i < t.length; ++i) {

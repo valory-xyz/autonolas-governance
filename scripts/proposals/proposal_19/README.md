@@ -1,76 +1,85 @@
-# Proposal 19 — L2 staking target dispenser migration
+# Proposal 19 — L2 staking target dispenser migration (+ legacy Celo wrapped-token recovery)
 
-Ten actions across seven chains. For each chain, through its bridge, the mediator (which owns both the
-old and the new dispenser) runs a four-call batch: **pause** the old dispenser, **migrate** its OLAS
-balance to the new dispenser, set the new dispenser's **withheld amount** to that balance, and **sync**
-it back to the Ethereum Dispenser. Only the four Arbitrum entries carry ETH (to fund the retryable tickets).
+Fifteen actions. For **eight chains** the mediator (which owns both the old and new dispenser) runs a
+four-call batch — **pause** the old dispenser, **migrate** its OLAS balance to the new dispenser, set the
+new dispenser's **withheld amount** to that balance, and **sync** it back to the Ethereum Dispenser — plus
+a separate **legacy Celo** leg that bridges a superseded wrapped-OLAS balance back to Ethereum and burns it.
 
-| entry | chain | route | batch target(s) |
+| entry | chain | route | action |
 |---|---|---|---|
-| 0 | Polygon | FxRoot → FxGovernorTunnel | old `0x17d9…a0d8` → new `0x3284…a8AD`, restore 98,400.9117 OLAS |
-| 1 | Gnosis | AMB → HomeMediator | old `0x5b6c…d0E9` → new `0x0F99…74e2`, restore 2,666,270.9086 OLAS (request/relay sync) |
-| 2 | Optimism | OP-stack L1CDM | old `0xaea9…3D85` → new `0x5050…fA55`, restore 224,731.6378 OLAS |
-| 3 | Base | OP-stack L1CDM | old `0x9Ec9…b241` → new `0x6D8C…17B0`, restore 1,379,805.7863 OLAS |
-| 4 | Celo | OP-stack L1CDM | old `0x4891…1582` → new `0x6F12…14Db`, restore 724.8032 OLAS |
-| 5 | Mode | OP-stack L1CDM | old `0xEB56…8a80` → new `0x90b8…5c94`, restore 703,245.0272 OLAS |
-| 6–9 | Arbitrum | 4 retryable tickets | pause/migrate (old `0x5953…896C`) · restore/sync (new `0x820c…7FED`), 724.8032 OLAS |
+| 0 | Polygon | FxRoot → FxGovernorTunnel | migrate, restore 98,400.9117 OLAS |
+| 1 | Gnosis | AMB → HomeMediator | migrate, restore 2,666,270.9086 OLAS (request/relay sync) |
+| 2 | Optimism | OP-stack L1CDM | migrate, restore 224,731.6378 OLAS |
+| 3 | Base | OP-stack L1CDM | migrate, restore 1,379,805.7863 OLAS |
+| 4 | Celo | OP-stack L1CDM | migrate, restore 724.8032 OLAS |
+| 5 | Mode | OP-stack L1CDM | migrate, restore 703,245.0272 OLAS |
+| 6–9 | Arbitrum | 4 retryable tickets (its Inbox) | migrate, restore 724.8032 OLAS |
+| 10–13 | **Robinhood** | 4 retryable tickets (its Inbox) | migrate, restore **20,820.4836 OLAS** |
+| 14 | **Celo (legacy)** | OP-stack L1CDM | pause legacy dispenser, migrate wrapped OLAS to the mediator, **bridge it back to Ethereum (Wormhole) to the OLAS Burner** — **38,627.2796** wrapped OLAS burned |
 
-**Pre-computed proposalId:** `0xc07e6717b231dcc62a8b63df62dc43f9b61432912a86d598e60100df70797c00`
-**descriptionHash:** `0xdde908547b31b8436ebcad2f019d29e7c53853335b4cfd654662cc8f79ca4e5a`
-**Total ETH value:** `420000000000000` wei (0.00042 ETH) — four Arbitrum tickets at `0.000105` each
+**proposalId:** `0xede4f49d7410554bd9bed94a20d5e906a41a210af87c72b5e5b2d308de4c2859`
+**descriptionHash:** `0x41bfb0406e08bf379f0bc1776757b3ec144c1e87035546e6e1db0deba5c75907`
+**Total ETH value:** `840000000000000` wei (0.00084 ETH) — **eight** retryable tickets (Arbitrum + Robinhood) at `0.000105` each.
 
-## The withheld amounts are PARAMETERS — re-verify before executing
+## The amounts are PARAMETERS — re-verify before executing
 
-Unlike a plain `syncWithheldAmount` (which reads the balance at execution), `updateWithheldAmountMaintenance`
-**stores the supplied figure without reading the token balance**. Each per-chain amount above must equal the
-old dispenser's **actual OLAS balance at execution**. The committed figures are Phase-0 reads (2026-11-29) and
-reconcile as `withheldAmount(L2) + withheld(L1 view)` on every chain. **Before executing, re-read each old
-dispenser's OLAS balance and confirm it still equals the amount in `calldata.json`; rebuild if any moved.**
+`updateWithheldAmountMaintenance` and the legacy-Celo `approve`/`transferTokens` store the supplied figure
+**without reading the token balance**. Each amount above must equal the live balance at execution. The
+committed figures are Phase-0 reads (2026-11-29 / Robinhood & legacy Celo 2026-11-30) and must be re-confirmed
+immediately before execution. The legacy-Celo amount is bridged through Wormhole, which truncates sub-1e10-wei
+dust (left with the mediator) — expected and negligible.
 
-## Reproduce & verify
+## Legacy Celo recovery (entry 14) — bridge back and burn
 
-```bash
-forge script scripts/proposals/proposal_19/Proposal19.s.sol:Proposal19 --sig "run()"
-forge test --match-contract Proposal19Artifacts -vv     # calldata.json + description.txt == builder; ids == committed
-node scripts/proposals/proposal_19/annotate.js "Proposal 19 — L2 staking dispenser migration"
-git diff --exit-code scripts/proposals/proposal_19/proposal_19.html
-ETH_RPC_URL=<rpc> forge test --match-contract Proposal19ForkL1 -vv    # execute all 10 as the Timelock
-```
+The superseded Celo dispenser `0xb4096d…` holds **Wormhole-wrapped canonical OLAS** (`chainId 2` / nativeContract
+= Ethereum OLAS). Entry 14 pauses it, migrates the wrapped OLAS to the Celo mediator, approves the Celo Wormhole
+token bridge, and calls `transferTokens(…, recipientChain = 2, recipient = OLAS Burner 0x51eb65…)`. That **burns
+the wrapped OLAS on Celo** and emits a Wormhole VAA; downstream (permissionless) `completeTransfer(VAA)` on
+Ethereum releases the canonical OLAS to the Burner, and `Burner.burn()` reduces supply. This asset is kept
+**accounting-separate** from the current-token withheld sync (it never touches `mapChainIdWithheldAmounts`).
 
 ## Tests
 
-- **`Proposal19Artifacts`** (no RPC): asserts `calldata.json` + `description.txt` **equal the builder** (10 entries,
-  so an appended entry is caught), total value == committed, and the recomputed proposalId/descriptionHash ==
-  committed. ✅
-- **`Proposal19ForkL1`** (Ethereum fork): executes all ten entries as the Timelock, asserts none reverts and the
-  Timelock spends exactly `sum(values)` on the four Arbitrum tickets. Covers the **L1 dispatch** side — the bridge
-  entrypoints accept the messages and the Inbox accepts the funded tickets. ✅
-- **`Proposal19L2Legs`** (one fork per chain, at latest): replays the builder's exact bridged batch on each
-  destination chain (source governor mocked to the Timelock) and asserts the end state — old dispenser
-  **paused + emptied**, new dispenser **holds the migrated balance**, `withheldAmount` set (synced to dust, or
-  armed on Gnosis). Every leg also asserts the **old dispenser's live OLAS balance == the committed restore
-  amount** and that `migrate` is **not blocked by queued/in-flight state**, so this suite doubles as the amount
-  re-verification and the nothing-in-flight check. All seven legs pass. ✅ (Arbitrum delivers tickets 6–8 and
-  checks ticket 9 structurally — its `syncWithheldAmount` uses the `ArbSys` precompile, not forkable; see
-  TEST_RECORD.)
+- **`Proposal19Artifacts`** (no RPC): `calldata.json` + `description.txt` **equal the builder** (15 entries), total
+  value + ids == committed. ✅
+- **`Proposal19ForkL1`** (Ethereum fork): executes all 15 entries as the Timelock; bridge entrypoints and the
+  eight funded Inbox tickets accept; Timelock spends exactly `sum(values)`. ✅
+- **`Proposal19L2Legs`** (one fork per chain): replays the builder's exact bridged batch on **all eight** chains
+  and asserts the end state (old paused + emptied, new holds the migrated balance, withheld set/armed); plus the
+  **legacy Celo** leg (legacy paused + emptied, wrapped OLAS burned off Celo — `totalSupply` drops) and two
+  hardening tests below. Each leg also asserts the old dispenser's **live balance == the committed amount**. ✅
+- **`Proposal19ArbitrumOrdering`** (#5): delivering `migrate` before `pause` **reverts** — the destination enforces
+  the one hard ordering dependency, so an out-of-order retryable redemption cannot move funds (it buffers for
+  ordered redemption). ✅
+- **`Proposal19PolygonGasBudget`** (#3): the 4-call Polygon batch **fits** the real ~160,000-gas FxPortal
+  StateReceiver budget and completes (unlike the proposal-1 7-call batch, which exceeded it). If a future
+  delivery ever exceeds the budget, a permissionless replay (as in proposal 1) is the completion step. ✅
+- Arbitrum/Robinhood leg tests deliver tickets 1–3 (pause/migrate/restore) and check the sync ticket
+  structurally: their L2→L1 sync uses the `ArbSys` precompile, which forge does not emulate on an Orbit fork.
 
-**Re-run `Proposal19L2Legs` immediately before executing** — it re-confirms every restore amount against live
-balances and that nothing is in flight.
+### Nothing-in-flight / queue reconciliation — a pre-execution gate, NOT proven by `migrate`
+
+A successful `migrate()` sweeps the balance **regardless** of queued or still-in-flight messages; it does **not**
+prove historical deliveries are complete or that `queuedHashes` is empty. Before executing, perform the
+runbook's Phase-0/Phase-1 reconciliation **per chain**: confirm every batch the old L1 processor sent has
+landed (nonces `0..stakingBatchNonce()-1` delivered), list any still-queued request (`queuedHashes` true), and
+drain/replay them on the L2 side first. A non-zero L1 `mapChainIdWithheldAmounts` value must be reconciled, not
+copied. (Phase-0 showed each chain's balance == `withheld(L2) + withheld(L1 view)`, i.e. no un-withheld OLAS,
+but that is evidence to re-confirm at execution, not a substitute for the in-flight proof.)
 
 ## Sequencing & pre-execution gates
 
-1. **Executes after the paused-old-stack state is established** (the prior maintenance proposal that pauses L1
-   staking-incentive distribution). Needed so no new staking batch bridges to an L2 mid-migration.
-2. **"Nothing in flight" + restore amounts:** the `Proposal19L2Legs` suite migrates on a live fork of each chain
-   and asserts the old balance == the committed restore amount, so a passing run confirms both that nothing is
-   queued/in-flight blocking `migrate` and that every restore amount is current. **Re-run it immediately before
-   executing** (balances equal the withheld totals today, with no un-withheld queued OLAS).
-3. **Fund the Timelock** with ≥ `sum(values)` for the Arbitrum tickets.
-4. **Arbitrum:** the operator redeems the four tickets **in order** (pause → migrate → restore → sync) within the
-   7-day retryable window. An out-of-order auto-redeem reverts and buffers; a ticket that expires leaves that OLAS
-   safely on the old Arbitrum dispenser.
-5. **Gnosis:** entry 1 arms `requestWithheldAmountSync`; run the permissionless `relayWithheldAmountSync` on the new
-   Gnosis dispenser separately once the AMB is idle (it reports `withheldAmount` at relay time, which entry 1 set).
+1. **Executes after the old stack is settled and paused** (the prior proposal that pauses old staking-incentive
+   distribution), so no new staking batch bridges mid-migration.
+2. **Nothing-in-flight + amounts:** run the per-chain reconciliation above and re-run `Proposal19L2Legs` to
+   re-confirm each committed amount against the live balance, immediately before executing.
+3. **Fund the Timelock** with ≥ `sum(values)` (0.00084 ETH) for the eight retryable tickets.
+4. **Arbitrum & Robinhood:** the operator redeems each chain's four tickets **in order** (pause → migrate →
+   restore → sync) within the 7-day window; an out-of-order auto-redeem reverts and buffers.
+5. **Gnosis:** entry 1 arms `requestWithheldAmountSync`; run the permissionless `relayWithheldAmountSync` once the
+   AMB is idle.
+6. **Legacy Celo:** after execution, relay the Wormhole VAA on Ethereum (`completeTransfer`) and call
+   `Burner.burn()` — both permissionless. Re-verify the legacy balance equals the committed amount first.
 
-Each sync reports the migrated withheld amount to the Ethereum Dispenser's `mapChainIdWithheldAmounts`, so that
-subsequent staking-incentive transfers to each chain are netted against the balance it already holds.
+Each current-token sync reports the migrated withheld amount to the Ethereum Dispenser's
+`mapChainIdWithheldAmounts`, so future staking-incentive transfers are netted against the balance each chain holds.

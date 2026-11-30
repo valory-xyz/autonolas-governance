@@ -26,7 +26,7 @@ contract Proposal19ForkL1 is Test {
 
         uint256 total;
         for (uint256 i; i < v.length; ++i) total += v[i];
-        assertEq(total, 420000000000000, "unexpected total value");
+        assertEq(total, 840000000000000, "unexpected total value");
 
         // Fund the Timelock with exactly sum(values); it pays for the four Arbitrum tickets.
         vm.deal(TIMELOCK, total);

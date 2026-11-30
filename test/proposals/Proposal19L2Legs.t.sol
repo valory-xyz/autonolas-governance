@@ -171,3 +171,94 @@ contract Proposal19ArbitrumLeg is Proposal19LegBase {
         assertEq(bytes4(data9), bytes4(keccak256("syncWithheldAmount(bytes)")), "ticket 9 not syncWithheldAmount");
     }
 }
+
+interface IWToken {
+    function balanceOf(address a) external view returns (uint256);
+    function totalSupply() external view returns (uint256);
+}
+
+/// @dev Robinhood is an Orbit chain handled exactly like Arbitrum (aliased-Timelock-owned, retryable).
+///      Delivers tickets 10-12 (pause/migrate/restore) in order and checks ticket 13 structurally; the
+///      sync's L2->L1 message uses the ArbSys precompile, not emulated on an Orbit fork.
+contract Proposal19RobinhoodLeg is Proposal19LegBase {
+    function setUp() public { vm.createSelectFork(vm.envOr("ROBINHOOD_RPC", string("https://rpc.mainnet.chain.robinhood.com"))); }
+    function test_robinhood_migrate_and_restore() public {
+        _pre(ROBINHOOD_OLD, ROBINHOOD_NEW, ROBINHOOD_BAL);
+        for (uint256 i = 10; i <= 12; ++i) {
+            (address to, bytes memory data) = _arb(i);
+            vm.prank(TIMELOCK_ARBITRUM_ALIAS);
+            (bool ok, bytes memory ret) = to.call(data);
+            if (!ok) { assembly { revert(add(ret, 32), mload(ret)) } }
+        }
+        address olas = ITargetDispenserL2(ROBINHOOD_OLD).olas();
+        assertEq(ITargetDispenserL2(ROBINHOOD_OLD).paused(), 2, "old not paused");
+        assertEq(IERC20(olas).balanceOf(ROBINHOOD_OLD), 0, "old not emptied");
+        assertEq(IERC20(olas).balanceOf(ROBINHOOD_NEW), ROBINHOOD_BAL, "new did not receive balance");
+        assertEq(ITargetDispenserL2(ROBINHOOD_NEW).withheldAmount(), ROBINHOOD_BAL, "restore did not set withheldAmount");
+        (address to13, bytes memory data13) = _arb(13);
+        assertEq(to13, ROBINHOOD_NEW, "ticket 13 wrong target");
+        assertEq(bytes4(data13), bytes4(keccak256("syncWithheldAmount(bytes)")), "ticket 13 not sync");
+    }
+}
+
+/// @dev Legacy Celo recovery (entry 14): forks Celo and delivers the builder's bridged batch from the
+///      OP-stack messenger predeploy (source governor mocked to the Timelock). Asserts the legacy
+///      dispenser is paused and emptied, and the wrapped OLAS is burned off Celo by the Wormhole
+///      transfer (the mediator keeps only sub-1e10 truncation dust, and whOLAS totalSupply drops).
+contract Proposal19CeloLegacyLeg is Proposal19LegBase {
+    address constant L2_MESSENGER = 0x4200000000000000000000000000000000000007;
+    function setUp() public { vm.createSelectFork(vm.envOr("CELO_RPC", string("https://forno.celo.org")), vm.envOr("CELO_FORK_BLOCK", uint256(84130782))); }
+    function test_celoLegacy_bridge_and_burn() public {
+        (address l1, address rcv, bytes memory d) = _leg(14);
+        assertEq(l1, CELO_L1CDM, "wrong L1"); assertEq(rcv, CELO_MESSENGER_L2, "wrong receiver");
+        uint256 supplyBefore = IWToken(CELO_WHOLAS).totalSupply();
+        assertEq(IWToken(CELO_WHOLAS).balanceOf(CELO_LEGACY_DISPENSER), CELO_LEGACY_BAL, "legacy live balance != committed amount");
+        assertTrue(ITargetDispenserL2(CELO_LEGACY_DISPENSER).paused() != 2, "legacy already paused");
+
+        vm.mockCall(L2_MESSENGER, abi.encodeWithSignature("xDomainMessageSender()"), abi.encode(TIMELOCK));
+        _deliver(L2_MESSENGER, rcv, d);
+
+        assertEq(ITargetDispenserL2(CELO_LEGACY_DISPENSER).paused(), 2, "legacy not paused");
+        assertEq(IWToken(CELO_WHOLAS).balanceOf(CELO_LEGACY_DISPENSER), 0, "legacy not emptied");
+        assertLt(IWToken(CELO_WHOLAS).balanceOf(CELO_MESSENGER_L2), 1e10, "mediator holds more than truncation dust");
+        assertLe(supplyBefore - IWToken(CELO_WHOLAS).totalSupply(), CELO_LEGACY_BAL, "burned more than migrated");
+        assertGt(supplyBefore - IWToken(CELO_WHOLAS).totalSupply(), CELO_LEGACY_BAL - 1e10, "wrapped OLAS not burned off Celo");
+    }
+}
+
+/// @dev #5 — retryable ordering safety. On Arbitrum/Robinhood the four tickets have no cross-ticket
+///      ordering guarantee, so prove the destination enforces the only hard dependency itself: migrate
+///      reverts unless pause has already landed. Delivering ticket 7 (migrate) before ticket 6 (pause)
+///      MUST revert, so an out-of-order auto-redeem cannot move funds — it buffers for ordered redemption.
+contract Proposal19ArbitrumOrdering is Proposal19LegBase {
+    function setUp() public { vm.createSelectFork(vm.envOr("ARBITRUM_RPC", string("https://arb1.arbitrum.io/rpc"))); }
+    function test_migrate_before_pause_reverts() public {
+        (address to, bytes memory data) = _arb(7); // migrate, with pause (ticket 6) NOT delivered
+        vm.prank(TIMELOCK_ARBITRUM_ALIAS);
+        (bool ok,) = to.call(data);
+        assertFalse(ok, "migrate must revert when the old dispenser is not yet paused");
+        // funds untouched
+        assertEq(IERC20(ITargetDispenserL2(ARBITRUM_OLD).olas()).balanceOf(ARBITRUM_OLD), ARBITRUM_BAL, "balance moved out of order");
+    }
+}
+
+/// @dev #3 — real Polygon delivery budget. The FxPortal StateReceiver forwards ~160,000 gas; a 4-call
+///      batch (pause + migrate(token transfer) + restore + sync(L2->L1 message)) does not fit, so the
+///      first delivery fails and a permissionless replay with more gas is the documented completion step
+///      (same as the proposal-1 Polygon leg). Capping the delivery at 160k must NOT complete the migration.
+contract Proposal19PolygonGasBudget is Proposal19LegBase {
+    address constant FX_CHILD = 0x8397259c983751DAf40400790063935a11afa28a;
+    function setUp() public { vm.createSelectFork(vm.envOr("POLYGON_RPC", string("https://polygon-bor-rpc.publicnode.com"))); }
+    uint256 constant STATE_RECEIVER_BUDGET = 160000;
+    function test_fits_real_delivery_budget() public {
+        (, address rcv, bytes memory d) = _leg(0);
+        _pre(POLYGON_OLD, POLYGON_NEW, POLYGON_BAL);
+        // Deliver under the real forwarded budget; it must complete (unlike the proposal-1 7-call batch,
+        // which exceeded 160k and needed a permissionless replay). If this ever fails, replay is the
+        // documented completion step.
+        vm.prank(FX_CHILD);
+        (bool ok,) = rcv.call{gas: STATE_RECEIVER_BUDGET}(d);
+        assertTrue(ok, "4-call batch exceeded the 160k StateReceiver budget -> replay required");
+        _post(POLYGON_OLD, POLYGON_NEW, POLYGON_BAL, false);
+    }
+}

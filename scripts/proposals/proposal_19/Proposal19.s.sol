@@ -95,6 +95,24 @@ abstract contract Proposal19Builder {
     uint256 internal constant MODE_BAL = 703245027245709627511492;
     uint256 internal constant ARBITRUM_BAL = 724803184080679919015;
 
+    // ---- Robinhood (chain 4663): an Arbitrum-Orbit chain, retryable via its own Inbox, dispensers
+    //      owned by the same aliased Timelock as Arbitrum. Handled exactly like the Arbitrum leg. ----
+    address internal constant ROBINHOOD_INBOX = 0x1A07cc4BD17E0118BdB54D70990D2158AbAD7a2D;
+    address internal constant ROBINHOOD_OLD = 0xc40C79C275F3fA1F3f4c723755C81ED2D53A8D81;
+    address internal constant ROBINHOOD_NEW = 0x90b8E448cA219C01e1516D11Aa49442674855c94; // shares its numeric address with MODE_NEW
+    uint256 internal constant ROBINHOOD_BAL = 20820483592688112693339; // Phase-0 read 2026-11-30; re-verify
+
+    // ---- Legacy Celo: a superseded dispenser holding Wormhole-wrapped OLAS. This proposal pauses it,
+    //      migrates the wrapped OLAS to the Celo governance mediator, then has the mediator bridge it
+    //      back to Ethereum (Wormhole) with the OLAS Burner as the recipient, so the released canonical
+    //      OLAS is burned. Kept ACCOUNTING-SEPARATE from the current-token withheld sync above. ----
+    address internal constant CELO_LEGACY_DISPENSER = 0xb4096d181C08DDF75f1A63918cCa0d1023C4e6C7;
+    address internal constant CELO_WHOLAS = 0xaCFfAe8e57Ec6E394Eb1b41939A8CF7892DbDc51; // Wormhole-wrapped OLAS (Celo)
+    address internal constant CELO_WORMHOLE_BRIDGE = 0x796Dff6D74F3E27060B71255Fe517BFb23C93eed; // Wormhole token bridge (Celo)
+    address internal constant OLAS_BURNER_ETH = 0x51eb65012ca5cEB07320c497F4151aC207FEa4E0; // burns its OLAS balance on Ethereum
+    uint16 internal constant WORMHOLE_CHAIN_ETH = 2; // Wormhole chain id for Ethereum
+    uint256 internal constant CELO_LEGACY_BAL = 38627279583748003200000; // Phase-0 read 2026-11-30; re-verify
+
     // ---- bridge parameters ----
     uint32 internal constant OP_MIN_GAS = 2_000_000;
     uint256 internal constant AMB_GAS = 2_000_000;
@@ -111,7 +129,7 @@ abstract contract Proposal19Builder {
     uint256 internal constant ARB_BASEFEE_CEILING = 45 gwei;
 
     string internal constant DESCRIPTION =
-        "Olas L2 staking target dispenser migration on seven chains. For each of Polygon, Gnosis, Optimism, Base, Celo, Mode and Arbitrum, this proposal pauses the current staking target dispenser, migrates its OLAS balance to the newly deployed staking target dispenser on that chain, sets the withheld amount on the new dispenser equal to the migrated balance, and reports that withheld amount back to the Dispenser on Ethereum, so that future staking incentive transfers to each chain are netted against the balance it already holds. The per-chain withheld amounts set by this proposal are parameters of the proposal. The Ethereum calls are bridged to each chain through its canonical bridge; the Arbitrum calls are sent as four ordered retryable tickets, and this Ethereum transaction carries ETH to fund them. On Gnosis the synchronisation is armed as a request that is relayed to Ethereum in a separate permissionless step. In accordance with Autonolas DAO Constitution at ipfs://bafybeibrhz6hnxsxcbv7dkzerq4chssotexb276pidzwclbytzj7m4t47u";
+        "Olas L2 staking target dispenser migration on eight chains, plus a legacy wrapped-token recovery on Celo. For each of Polygon, Gnosis, Optimism, Base, Celo, Mode, Arbitrum and Robinhood, this proposal pauses the current staking target dispenser, migrates its OLAS balance to the newly deployed staking target dispenser on that chain, sets the withheld amount on the new dispenser equal to the migrated balance, and reports that withheld amount back to the Dispenser on Ethereum, so that future staking incentive transfers to each chain are netted against the balance it already holds. Separately on Celo, a superseded dispenser holding Wormhole-wrapped OLAS is paused, its wrapped-OLAS balance is migrated to the Celo governance mediator, and the mediator bridges that balance back to Ethereum through the Wormhole token bridge to the OLAS burner contract, reducing the circulating supply. The per-chain withheld amounts and the migrated wrapped-OLAS amount set by this proposal are parameters of the proposal. The Ethereum calls are bridged to each chain through its canonical bridge; the Arbitrum and Robinhood calls are sent as ordered retryable tickets, and this Ethereum transaction carries ETH to fund them. On Gnosis the synchronisation is armed as a request that is relayed to Ethereum in a separate permissionless step. In accordance with Autonolas DAO Constitution at ipfs://bafybeibrhz6hnxsxcbv7dkzerq4chssotexb276pidzwclbytzj7m4t47u";
 
     // ---- single-call encoders ----
     function cPause() public pure returns (bytes memory) {
@@ -128,6 +146,36 @@ abstract contract Proposal19Builder {
     }
     function cRequestSync(bytes memory bridgePayload) public pure returns (bytes memory) {
         return abi.encodeWithSignature("requestWithheldAmountSync(bytes)", bridgePayload);
+    }
+    // ---- legacy-Celo bridge-back encoders ----
+    function cApprove(address spender, uint256 amount) public pure returns (bytes memory) {
+        return abi.encodeWithSignature("approve(address,uint256)", spender, amount);
+    }
+    function cTransferTokens(address token, uint256 amount, uint16 recipientChain, bytes32 recipient)
+        public
+        pure
+        returns (bytes memory)
+    {
+        // Wormhole TokenBridge.transferTokens(token, amount, recipientChain, recipient, arbiterFee=0, nonce=0)
+        return abi.encodeWithSignature(
+            "transferTokens(address,uint256,uint16,bytes32,uint256,uint32)",
+            token, amount, recipientChain, recipient, uint256(0), uint32(0)
+        );
+    }
+
+    /// @dev Legacy-Celo recovery buffer, executed by the Celo mediator (which owns the legacy dispenser):
+    ///      pause it, migrate its wrapped-OLAS balance to the mediator, approve the Wormhole token bridge,
+    ///      and bridge the wrapped OLAS back to Ethereum with the OLAS Burner as the recipient (so the
+    ///      released canonical OLAS is burned). The amount is a parameter; re-verify against the live
+    ///      legacy balance before execution (Wormhole truncates sub-1e10-wei dust, left with the mediator).
+    function legacyCeloBatch() public pure returns (bytes memory) {
+        bytes32 burner = bytes32(uint256(uint160(OLAS_BURNER_ETH)));
+        return bytes.concat(
+            tup(CELO_LEGACY_DISPENSER, cPause()),
+            tup(CELO_LEGACY_DISPENSER, cMigrate(CELO_MESSENGER_L2)),
+            tup(CELO_WHOLAS, cApprove(CELO_WORMHOLE_BRIDGE, CELO_LEGACY_BAL)),
+            tup(CELO_WORMHOLE_BRIDGE, cTransferTokens(CELO_WHOLAS, CELO_LEGACY_BAL, WORMHOLE_CHAIN_ETH, burner))
+        );
     }
 
     /// @dev One entry in the mediators' shared packed buffer.
@@ -179,9 +227,9 @@ abstract contract Proposal19Builder {
         pure
         returns (address[] memory targets, uint256[] memory values, bytes[] memory calldatas, string memory description)
     {
-        targets = new address[](10);
-        values = new uint256[](10);
-        calldatas = new bytes[](10);
+        targets = new address[](15);
+        values = new uint256[](15);
+        calldatas = new bytes[](15);
 
         // [0] POLYGON — FxRoot carries the packed buffer directly. Payload for sync is empty (ignored).
         targets[0] = FX_ROOT;
@@ -213,12 +261,23 @@ abstract contract Proposal19Builder {
         (targets[5], calldatas[5]) =
             _opStack(MODE_L1CDM, MODE_MESSENGER_L2, batch(MODE_OLD, MODE_NEW, MODE_BAL, cSync(abi.encode(RETURN_GAS))));
 
-        // [6..9] ARBITRUM — four ordered retryable tickets, one call each, the only entries with value.
+        // [6..9] ARBITRUM — four ordered retryable tickets, one call each; retryable legs carry value.
         uint256 tv = arbitrumTicketValue();
         targets[6] = ARBITRUM_INBOX; values[6] = tv; calldatas[6] = _arbTicket(ARBITRUM_OLD, cPause());
         targets[7] = ARBITRUM_INBOX; values[7] = tv; calldatas[7] = _arbTicket(ARBITRUM_OLD, cMigrate(ARBITRUM_NEW));
         targets[8] = ARBITRUM_INBOX; values[8] = tv; calldatas[8] = _arbTicket(ARBITRUM_NEW, cRestore(ARBITRUM_BAL));
         targets[9] = ARBITRUM_INBOX; values[9] = tv; calldatas[9] = _arbTicket(ARBITRUM_NEW, cSync(""));
+
+        // [10..13] ROBINHOOD — identical Orbit/retryable shape, via the Robinhood Inbox.
+        targets[10] = ROBINHOOD_INBOX; values[10] = tv; calldatas[10] = _arbTicket(ROBINHOOD_OLD, cPause());
+        targets[11] = ROBINHOOD_INBOX; values[11] = tv; calldatas[11] = _arbTicket(ROBINHOOD_OLD, cMigrate(ROBINHOOD_NEW));
+        targets[12] = ROBINHOOD_INBOX; values[12] = tv; calldatas[12] = _arbTicket(ROBINHOOD_NEW, cRestore(ROBINHOOD_BAL));
+        targets[13] = ROBINHOOD_INBOX; values[13] = tv; calldatas[13] = _arbTicket(ROBINHOOD_NEW, cSync(""));
+
+        // [14] LEGACY CELO — pause + migrate the wrapped OLAS to the Celo mediator, then bridge it back
+        //      to Ethereum (Wormhole) to the OLAS Burner. Bridged via the same Celo OP-stack route as [4];
+        //      this is a legacy-token recovery, kept separate from the current-token withheld sync.
+        (targets[14], calldatas[14]) = _opStack(CELO_L1CDM, CELO_MESSENGER_L2, legacyCeloBatch());
 
         description = DESCRIPTION;
     }
