@@ -54,3 +54,28 @@ Each `*Leg` also asserts the old dispenser's live balance equals the committed a
   README), together with the full Governor `execute()` simulation, run before submission.
 - The per-chain amounts (incl. Robinhood and legacy Celo) are Phase-0 reads and must be re-verified against live
   balances immediately before execution.
+
+## Legacy-Celo bridge-and-burn — paired-fork verification (re-review, 2026-11-30)
+
+A stronger independent paired-fork test confirmed the entry-14 bridge-and-burn end to end — superseding the
+mocked-release model of `Proposal19CeloBurnEth` as the evidence for the Ethereum half:
+
+- **Source → receipt → burn, real code both sides.** Executes the actual entry-14 source payload on a Celo fork
+  (block `84130782`), captures its **published Wormhole transfer payload**, then on an Ethereum fork
+  (block `26527390`) runs the **real `completeTransfer`** followed by the **real `Burner`**. **3/3 pass**, plus
+  **wrong-emitter** and **wrong-destination** negative tests.
+- **Assertions:** recipient = OLAS Burner; token/chain identifiers (recipientChain 2 / canonical OLAS);
+  exact normalized receipt; Wormhole token-bridge custody debit; canonical OLAS `totalSupply` reduction; and
+  replay rejection.
+- **Normalization:** exact normalized release **38,627.27958374 OLAS**; residual **0.0000000080032 wrapped OLAS**
+  left with the Celo mediator as dust (Wormhole 8-decimal truncation). The final burn accounts **separately** for
+  any pre-existing Burner balance.
+- **Authentication boundaries (explicit):** the Celo inbound-governance sender getter and the Ethereum guardian
+  VM signature verification are **mocked**; token transfers, token-bridge redemption logic and `Burner` execution
+  are **real deployed code** on the forks. This is conditional fork verification — **not** a live
+  signed-VAA / finality result.
+- The in-tree `Proposal19CeloBurnEth` remains the lighter mocked-release model of the same Ethereum half; the
+  paired-fork above is the authoritative record for the redemption-then-burn rehearsal.
+- **Celo fork-block refresh:** the default `CELO_FORK_BLOCK` is pinned because public forno rejects some
+  latest-state reads; refresh it before re-running with `CELO_FORK_BLOCK=$(cast block-number --rpc-url
+  https://forno.celo.org)` minus a small margin.

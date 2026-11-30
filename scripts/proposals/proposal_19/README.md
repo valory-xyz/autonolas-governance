@@ -103,8 +103,17 @@ but that is evidence to re-confirm at execution, not a substitute for the in-fli
 2. **Nothing-in-flight + amounts:** run the per-chain reconciliation above and re-run `Proposal19L2Legs` to
    re-confirm each committed amount against the live balance, immediately before executing.
 3. **Fund the Timelock** with ≥ `sum(values)` (0.00084 ETH) for the eight retryable tickets.
-4. **Arbitrum & Robinhood:** the operator redeems each chain's four tickets **in order** (pause → migrate →
-   restore → sync) within the 7-day window; an out-of-order auto-redeem reverts and buffers.
+4. **Arbitrum & Robinhood — ordering is operational, not enforced by reverts.** The operator redeems each
+   chain's four tickets **in order** (pause → migrate → restore → sync) within the 7-day retryable window.
+   Only `migrate` is hard-guarded (it reverts unless `pause` has landed); `restore` and `sync` are **not**
+   guarded against running early — `restore` before `migrate` succeeds and sets an *unbacked* `withheldAmount`,
+   and a `sync` arriving before `migrate` would report an unbacked L1 credit (`Proposal19ArbitrumOrdering`).
+   So safe ordering is an **operational requirement**, not something out-of-order auto-redeem will always revert.
+   Retryable mechanics: each ticket auto-redeems once; a **failed** auto-redeem (e.g. underpriced gas) is
+   **manually redeemable** within the 7-day window; a ticket that **expires** unredeemed leaves that OLAS on the
+   old dispenser (safe) and must be re-ticketed. **Before proposal 20 executes**, confirm per chain that
+   `migrate` landed (new dispenser holds the balance) **and** the L1 reserve receipt is reconciled
+   (`mapChainIdWithheldAmounts` equals the migrated, bridge-normalised amount).
 5. **Gnosis:** entry 1 arms `requestWithheldAmountSync`; run the permissionless `relayWithheldAmountSync` once the
    AMB is idle.
 5b. **Polygon:** the 4-call batch exceeds the ~160k FxPortal StateReceiver budget, so the first delivery will

@@ -39,9 +39,11 @@ import {Script, console2} from "forge-std/Script.sol";
 // ticket. The four calls are therefore four ordered retryable tickets ([6]..[9]), each carrying
 // maxSubmissionCost + gasLimit*maxFeePerGas as `value`, refunds to the ALIAS. migrate reverts
 // unless pause has landed and sync reports only what updateWithheldAmountMaintenance set, so the
-// operator redeems the tickets in order (pause -> migrate -> restore -> sync); an out-of-order
-// auto-redeem reverts and buffers for ordered manual redemption within the 7-day window, and a
-// ticket that expires unredeemed leaves that OLAS safely on the old Arbitrum dispenser.
+// operator redeems the tickets in order (pause -> migrate -> restore -> sync). Only migrate is
+// hard-guarded (it reverts unless pause landed); restore/sync are NOT guarded against running
+// early, so safe ordering is operational, not something out-of-order auto-redeem always reverts.
+// A failed auto-redeem is manually redeemable within the 7-day window; a ticket that expires
+// unredeemed leaves that OLAS safely on the old Arbitrum dispenser.
 //
 // proposalId = keccak256(abi.encode(targets, values, calldatas, keccak256(bytes(description)))).
 // description.txt MUST match the DESCRIPTION string below byte-for-byte before submission.
