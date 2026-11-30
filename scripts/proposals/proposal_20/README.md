@@ -52,6 +52,27 @@ Pinned fork block, hash, command and result are in [`TEST_RECORD.md`](./TEST_REC
   staking-incentive settlement against the newly-active Dispenser proxy are exercised by that submission-time
   `execute()` simulation rather than re-staged here (both require live epoch/nominee state).
 
+## Execution gates
+
+Submit early to pipeline (fixed calldata), but **do not execute** until all of these hold:
+
+1. **Reserve-receipt hold.** Proposal 20 repoints L1 to the new Dispenser proxy and unpauses it. The withheld
+   amounts migrated by proposal 19 must have **landed on the new L1 proxy and been reconciled** first: read
+   `mapChainIdWithheldAmounts(chainId)` on the new proxy `0x78Bd94F4…` for every chain and confirm each equals the
+   post-replay, bridge-normalised expected credit (Gnosis after its permissionless relay; 0-balance chains expect
+   0). **Unpausing before the credits land makes the new Dispenser bridge fresh OLAS instead of netting.**
+2. **Governor/Timelock + dev/staking claim rehearsal (required, recorded).** Run the full `execute()` fork
+   simulation through GovernorOLAS + the Timelock (not just the direct-call `Proposal20ForkL1`), then — against the
+   newly-active proxy — rehearse a **dev-incentive claim** and a **staking-incentive settlement** and confirm they
+   pay out non-zero (the new Dispenser dropped the default-param fallback, so also assert the current epoch's
+   `StakingPoint` carries non-zero `maxStakingIncentive`/`minStakingWeight`). Record the evidence before executing.
+3. **Celo consumer-release prerequisite (for proposal 18 / the ① Celo wrapper revoke).** Confirm the Celo consumer
+   releases are live and smoke-tested before that revoke executes; carried here in the execution instructions.
+4. **Execution order.** Proposal 20 executes **after** proposal 19 (the L2 migration) — see proposal 19's gates.
+
+`Proposal20ForkL1` covers the manager/authorisation and pause-state transitions; the end-to-end claim rehearsal
+above is the submission-time `execute()` simulation (proposal checklist, step 4).
+
 ## Notes
 - `changeManagers` on both Tokenomics and Treasury takes the dispenser as its **third** argument and skips any
   zero-address argument (`if (_x != address(0))`), so `changeManagers(0, 0, proxy)` updates **only** the

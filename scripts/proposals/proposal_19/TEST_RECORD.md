@@ -35,8 +35,9 @@ node scripts/proposals/proposal_19/annotate.js "..."  &&  git diff --exit-code .
 | `Proposal19ArbitrumLeg` | Arbitrum | PASS | pause/migrate/restore (tickets 6–8); 724.80; ticket 9 is sync |
 | `Proposal19RobinhoodLeg` | Robinhood | PASS | pause/migrate/restore (tickets 10–12); **20,820.48**; ticket 13 is sync |
 | `Proposal19CeloLegacyLeg` | Celo (pinned block) | PASS | legacy paused+emptied; **wrapped OLAS burned off Celo** (`totalSupply` drops by 38,627.28; mediator keeps only dust) |
-| `Proposal19ArbitrumOrdering` | Arbitrum | PASS | **#5** — `migrate` before `pause` reverts; funds untouched out-of-order |
-| `Proposal19PolygonGasBudget` | Polygon | PASS | **#3** — the 4-call batch completes within the real ~160k StateReceiver budget |
+| `Proposal19ArbitrumOrdering` | Arbitrum | PASS | **#5** — `migrate` before `pause` reverts; and `restore` before `migrate` succeeds unguarded but sets `withheldAmount` on a zero-balance dispenser (the hazard) → redeem in order |
+| `Proposal19PolygonGasBudget` | Polygon | PASS | **#3** — cold delivery ~172k > 160k StateReceiver budget → first delivery fails, **replay required**; full-gas replay completes |
+| `Proposal19CeloBurnEth` | Ethereum | PASS | **#3** — models the Wormhole release and runs `Burner.burn()`; canonical OLAS `totalSupply` drops by the burned amount (VAA/`completeTransfer` mocked by a release transfer) |
 
 Each `*Leg` also asserts the old dispenser's live balance equals the committed amount (the amount re-verify).
 

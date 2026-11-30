@@ -38,6 +38,26 @@ the wrapped OLAS on Celo** and emits a Wormhole VAA; downstream (permissionless)
 Ethereum releases the canonical OLAS to the Burner, and `Burner.burn()` reduces supply. This asset is kept
 **accounting-separate** from the current-token withheld sync (it never touches `mapChainIdWithheldAmounts`).
 
+**Scope note — this expands the public runbook.** The runbook (`dispenser_migration_runbook_public.md`) specifies
+migrating this balance into DAO-controlled Celo custody and deferring any conversion/redemption to a separate
+decision. This proposal instead completes the recovery as a **bridge-back-and-burn** (supply reduction). The
+runbook should be updated to match this final scope (separate PR in `autonolas-tokenomics`).
+
+**Completion steps after execution (permissionless):**
+1. **VAA:** fetch the Wormhole VAA for the Celo `transferTokens` (sequence from the `LogMessagePublished` event /
+   Wormhole core bridge; it is a token-transfer VAA to recipient = the Burner on Ethereum, chain 2).
+2. **Receipt:** call `completeTransfer(VAA)` on the Ethereum Wormhole token bridge (`0x3ee18B2…`) — it releases the
+   canonical OLAS from its locked custody (balance confirmed ≥ the amount) to the Burner. Confirm the Burner's
+   OLAS balance increased by the released amount.
+3. **Burn:** call `Burner.burn()` (`0x51eb65…`) and confirm canonical OLAS `totalSupply` dropped.
+4. **Dust accounting:** Wormhole normalises transfers to 8 decimals, so sub-`1e10`-wei precision is **truncated and
+   left with the Celo mediator** (`0xC14E191A…`) as wrapped-OLAS dust (< 1e-8 OLAS) — expected and negligible; the
+   released/burned amount is the normalised value, not the exact 18-decimal figure. Record the residual.
+
+The destination fork test (`Proposal19CeloLegacyLeg`) is pinned to a recent Celo block because the public forno RPC
+rejects some latest-state reads; **refresh it** by setting `CELO_FORK_BLOCK` to a current block (`cast block-number
+--rpc-url https://forno.celo.org`, minus a small margin) when re-running before submission.
+
 ## Tests
 
 - **`Proposal19Artifacts`** (no RPC): `calldata.json` + `description.txt` **equal the builder** (15 entries), total
@@ -48,12 +68,21 @@ Ethereum releases the canonical OLAS to the Burner, and `Burner.burn()` reduces 
   and asserts the end state (old paused + emptied, new holds the migrated balance, withheld set/armed); plus the
   **legacy Celo** leg (legacy paused + emptied, wrapped OLAS burned off Celo — `totalSupply` drops) and two
   hardening tests below. Each leg also asserts the old dispenser's **live balance == the committed amount**. ✅
-- **`Proposal19ArbitrumOrdering`** (#5): delivering `migrate` before `pause` **reverts** — the destination enforces
-  the one hard ordering dependency, so an out-of-order retryable redemption cannot move funds (it buffers for
-  ordered redemption). ✅
-- **`Proposal19PolygonGasBudget`** (#3): the 4-call Polygon batch **fits** the real ~160,000-gas FxPortal
-  StateReceiver budget and completes (unlike the proposal-1 7-call batch, which exceeded it). If a future
-  delivery ever exceeds the budget, a permissionless replay (as in proposal 1) is the completion step. ✅
+- **`Proposal19ArbitrumOrdering`** (#5, Arbitrum/Robinhood): `migrate` before `pause` **reverts** (the one hard
+  on-chain guard). `restore` before `migrate`, however, **succeeds unguarded** and sets the new dispenser's
+  `withheldAmount` while it still holds **zero** migrated balance — so a `sync` landing before `migrate` would
+  report an L1 credit not yet backed on the new side. There is no contract-level guard for that order, so the
+  **safe dependency is operational**: the operator MUST confirm each chain's `migrate` landed (new holds the
+  balance) before redeeming `restore`, and `restore` before `sync`. Both cases are tested. ✅
+- **`Proposal19CeloBurnEth`** (#3, Ethereum side): rehearses the second half of the legacy-Celo burn — models the
+  Wormhole release (canonical OLAS from the bridge's locked custody to the Burner; backing confirmed > 2.1M OLAS)
+  and exercises the permissionless `Burner.burn()`, asserting `totalSupply` drops by the burned amount. **Mocking
+  boundary:** `completeTransfer` needs a guardian-signed VAA that cannot be produced in a fork, so the release is
+  modelled by a transfer of the released amount to the Burner. ✅
+- **`Proposal19PolygonGasBudget`** (#3): the 4-call Polygon batch costs ~**172k** gas on a **cold** fork (before
+  StateReceiver/FxChild overhead), so it does **not** fit the ~160,000-gas FxPortal StateReceiver budget — the
+  **first delivery fails and a permissionless replay is a REQUIRED completion step** (as in proposal 1). The test
+  asserts cold gas > 160k and that the full-gas replay completes the migration. ✅
 - Arbitrum/Robinhood leg tests deliver tickets 1–3 (pause/migrate/restore) and check the sync ticket
   structurally: their L2→L1 sync uses the `ArbSys` precompile, which forge does not emulate on an Orbit fork.
 
@@ -78,6 +107,9 @@ but that is evidence to re-confirm at execution, not a substitute for the in-fli
    restore → sync) within the 7-day window; an out-of-order auto-redeem reverts and buffers.
 5. **Gnosis:** entry 1 arms `requestWithheldAmountSync`; run the permissionless `relayWithheldAmountSync` once the
    AMB is idle.
+5b. **Polygon:** the 4-call batch exceeds the ~160k FxPortal StateReceiver budget, so the first delivery will
+   fail; a **permissionless replay** of the failed state-sync with adequate gas is a **required** completion step
+   (as in proposal 1). Confirm the batch applied on Polygon (old emptied, new holds the balance) afterward.
 6. **Legacy Celo:** after execution, relay the Wormhole VAA on Ethereum (`completeTransfer`) and call
    `Burner.burn()` — both permissionless. Re-verify the legacy balance equals the committed amount first.
 

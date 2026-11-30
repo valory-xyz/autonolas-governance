@@ -211,24 +211,26 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code);padding:.
 <h1>${esc(title)}</h1>
 <p class="meta">Generated from <code>calldata.json</code> &mdash; the same bytes the Forge builder emits, decoded rather than re-encoded.</p>
 
-<div class="box">For each of seven chains this proposal, through that chain's bridge, runs a batch on the staking
-target dispensers it owns: <strong>pause</strong> the old dispenser, <strong>migrate</strong> its OLAS balance to the
-new dispenser, set the new dispenser's <strong>withheld amount</strong> to that balance, and <strong>sync</strong> it
-back to the Ethereum Dispenser. Entries 0&ndash;5 are one bridged message per mediator chain (Polygon, Gnosis,
-Optimism, Base, Celo, Mode); entries 6&ndash;9 are four ordered Arbitrum retryable tickets. Only the four Arbitrum
-tickets carry ETH.</div>
+<div class="box">For each of <strong>eight chains</strong> this proposal, through that chain's bridge, runs a batch on the
+staking target dispensers it owns: <strong>pause</strong> the old dispenser, <strong>migrate</strong> its OLAS balance
+to the new dispenser, set the new dispenser's <strong>withheld amount</strong> to that balance, and <strong>sync</strong>
+it back to the Ethereum Dispenser. Entries 0&ndash;5 are one bridged message per mediator chain (Polygon, Gnosis,
+Optimism, Base, Celo, Mode); entries 6&ndash;13 are four ordered retryable tickets each for Arbitrum and Robinhood
+(the eight ETH-carrying entries). Entry 14 is a separate <strong>legacy Celo</strong> recovery: it pauses a superseded
+dispenser holding Wormhole-wrapped OLAS, migrates it to the Celo mediator, and bridges it back to Ethereum through
+the Wormhole token bridge to the OLAS Burner, reducing circulating supply.</div>
 
 <table>
 <tr><th>proposalId</th><td><code>${proposalId}</code></td></tr>
 <tr><th>descriptionHash</th><td><code>${descriptionHash}</code></td></tr>
-<tr><th>entries</th><td><span class="val">${entries.length}</span> &mdash; 6 bridged mediator batches + 4 Arbitrum tickets</td></tr>
+<tr><th>entries</th><td><span class="val">${entries.length}</span> &mdash; 6 mediator batches + 8 retryable tickets (Arbitrum+Robinhood) + 1 legacy-Celo leg</td></tr>
 <tr><th>total value</th><td><span class="val">${totalValue.toString()}</span> wei</td></tr>
 </table>
 
 ${body}
 
 <details open><summary><strong>Safe Transaction Builder</strong> &mdash; copy straight in (no whitespace)</summary>
-<p class="meta">New transaction &rarr; enter custom data. propose() carries <strong>value 0</strong>; the entries' ETH (the four Arbitrum tickets, ${totalValue.toString()} wei total) is paid by the executor at execution, not here.</p>
+<p class="meta">New transaction &rarr; enter custom data. propose() carries <strong>value 0</strong>; the entries' ETH (the eight Arbitrum+Robinhood tickets, ${totalValue.toString()} wei total) is paid by the executor at execution, not here.</p>
 <table>
 <tr><th>to (GovernorOLAS)</th><td>${cp(GOVERNOR)}</td></tr>
 <tr><th>value (wei)</th><td>${cp("0")}</td></tr>

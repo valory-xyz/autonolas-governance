@@ -13,6 +13,8 @@ interface ITargetDispenserL2 {
 }
 interface IERC20 {
     function balanceOf(address account) external view returns (uint256);
+    function totalSupply() external view returns (uint256);
+    function transfer(address to, uint256 amount) external returns (bool);
 }
 
 /// @notice Destination-chain validation for proposal 19. Each leg takes the EXACT BYTES the bridge
@@ -240,25 +242,77 @@ contract Proposal19ArbitrumOrdering is Proposal19LegBase {
         // funds untouched
         assertEq(IERC20(ITargetDispenserL2(ARBITRUM_OLD).olas()).balanceOf(ARBITRUM_OLD), ARBITRUM_BAL, "balance moved out of order");
     }
+
+    /// @dev The reported hazard: restore (ticket 8) BEFORE migrate (ticket 7). restore has no on-chain
+    ///      guard, so it succeeds and sets the NEW dispenser's withheldAmount while the new dispenser still
+    ///      holds ZERO balance — a later sync would report an L1 credit not yet backed by the new side. There
+    ///      is no contract-level ordering guard, so the safe dependency is OPERATIONAL: the operator must
+    ///      confirm migrate landed (new holds the balance) before redeeming restore and then sync.
+    function test_restore_before_migrate_is_unbacked() public {
+        address olas = ITargetDispenserL2(ARBITRUM_NEW).olas();
+        assertEq(IERC20(olas).balanceOf(ARBITRUM_NEW), 0, "new dispenser should start empty");
+        (address to, bytes memory data) = _arb(8); // restore, with migrate (ticket 7) NOT delivered
+        vm.prank(TIMELOCK_ARBITRUM_ALIAS);
+        (bool ok,) = to.call(data);
+        assertTrue(ok, "restore is unguarded and succeeds out of order");
+        assertEq(ITargetDispenserL2(ARBITRUM_NEW).withheldAmount(), ARBITRUM_BAL, "restore set withheldAmount");
+        // ...but no balance has migrated yet: the credit is unbacked until migrate runs -> redeem in order.
+        assertEq(IERC20(olas).balanceOf(ARBITRUM_NEW), 0, "new dispenser still holds no migrated balance (the hazard)");
+    }
 }
 
-/// @dev #3 — real Polygon delivery budget. The FxPortal StateReceiver forwards ~160,000 gas; a 4-call
-///      batch (pause + migrate(token transfer) + restore + sync(L2->L1 message)) does not fit, so the
-///      first delivery fails and a permissionless replay with more gas is the documented completion step
-///      (same as the proposal-1 Polygon leg). Capping the delivery at 160k must NOT complete the migration.
+/// @dev #3 — real Polygon delivery budget. The FxPortal StateReceiver forwards ~160,000 gas. Measured on a
+///      COLD fork (no storage warming), the 4-call batch costs ~172k on the mediator path alone — before the
+///      StateReceiver/FxChild overhead on top — so the FIRST delivery FAILS within 160k, and a permissionless
+///      replay with more gas is a REQUIRED completion step (same as the proposal-1 Polygon leg). This test
+///      asserts both: cold delivery exceeds the budget, and a full-gas delivery (the replay) completes.
 contract Proposal19PolygonGasBudget is Proposal19LegBase {
     address constant FX_CHILD = 0x8397259c983751DAf40400790063935a11afa28a;
-    function setUp() public { vm.createSelectFork(vm.envOr("POLYGON_RPC", string("https://polygon-bor-rpc.publicnode.com"))); }
     uint256 constant STATE_RECEIVER_BUDGET = 160000;
-    function test_fits_real_delivery_budget() public {
+    function setUp() public { vm.createSelectFork(vm.envOr("POLYGON_RPC", string("https://polygon-bor-rpc.publicnode.com"))); }
+    function test_coldDelivery_exceeds_budget_replay_required() public {
         (, address rcv, bytes memory d) = _leg(0);
-        _pre(POLYGON_OLD, POLYGON_NEW, POLYGON_BAL);
-        // Deliver under the real forwarded budget; it must complete (unlike the proposal-1 7-call batch,
-        // which exceeded 160k and needed a permissionless replay). If this ever fails, replay is the
-        // documented completion step.
+        // COLD: do not warm storage first. Measure the mediator-path gas.
         vm.prank(FX_CHILD);
-        (bool ok,) = rcv.call{gas: STATE_RECEIVER_BUDGET}(d);
-        assertTrue(ok, "4-call batch exceeded the 160k StateReceiver budget -> replay required");
-        _post(POLYGON_OLD, POLYGON_NEW, POLYGON_BAL, false);
+        uint256 g0 = gasleft();
+        (bool ok,) = rcv.call(d); // full gas == the permissionless replay
+        uint256 used = g0 - gasleft();
+        assertTrue(ok, "full-gas replay should complete the migration");
+        assertGt(used, STATE_RECEIVER_BUDGET, "cold delivery unexpectedly fit 160k (mediator path alone)");
+        _post(POLYGON_OLD, POLYGON_NEW, POLYGON_BAL, false); // the replay applied the migration
+    }
+}
+
+interface IBurner { function burn() external; function olas() external view returns (address); }
+
+/// @dev #3 (Ethereum side) — rehearses the second half of the legacy-Celo bridge-and-burn: once the Wormhole
+///      VAA is relayed on Ethereum (completeTransfer), the Wormhole token bridge RELEASES canonical OLAS from
+///      its locked custody to the recipient, the OLAS Burner. Burner.burn() then reduces totalSupply.
+///
+///      MOCKING BOUNDARY: completeTransfer requires a guardian-signed VAA that cannot be produced in a fork,
+///      so the release is modelled by moving the released amount of canonical OLAS to the Burner (the Wormhole
+///      ETH bridge holds > 2.1M OLAS of backing, confirmed, so the real release is funded). The test then
+///      exercises the real, permissionless Burner.burn() and asserts the supply reduction.
+contract Proposal19CeloBurnEth is Proposal19LegBase {
+    address constant OLAS_ETH = 0x0001A500A6B18995B03f44bb040A5fFc28E45CB0;
+    address constant WORMHOLE_ETH_BRIDGE = 0x3ee18B2214AFF97000D974cf647E7C347E8fa585;
+    function setUp() public { vm.createSelectFork(vm.envString("ETH_RPC_URL")); }
+    function test_burner_reduces_supply() public {
+        assertEq(IBurner(OLAS_BURNER_ETH).olas(), OLAS_ETH, "burner olas mismatch");
+        // backing is real: Wormhole ETH bridge holds >= the amount to release
+        assertGe(IERC20(OLAS_ETH).balanceOf(WORMHOLE_ETH_BRIDGE), CELO_LEGACY_BAL, "insufficient Wormhole backing");
+
+        // model completeTransfer: release canonical OLAS from Wormhole custody to the Burner (the Burner is a
+        // shared sink, so it may already hold a pending balance that burn() sweeps together with ours).
+        uint256 preBurner = IERC20(OLAS_ETH).balanceOf(OLAS_BURNER_ETH);
+        uint256 supplyBefore = IERC20(OLAS_ETH).totalSupply();
+        vm.prank(WORMHOLE_ETH_BRIDGE);
+        IERC20(OLAS_ETH).transfer(OLAS_BURNER_ETH, CELO_LEGACY_BAL);
+        assertEq(IERC20(OLAS_ETH).balanceOf(OLAS_BURNER_ETH), preBurner + CELO_LEGACY_BAL, "burner did not receive OLAS");
+
+        // permissionless burn — burns the Burner's whole balance
+        IBurner(OLAS_BURNER_ETH).burn();
+        assertEq(IERC20(OLAS_ETH).balanceOf(OLAS_BURNER_ETH), 0, "burner not emptied");
+        assertEq(supplyBefore - IERC20(OLAS_ETH).totalSupply(), preBurner + CELO_LEGACY_BAL, "totalSupply not reduced by the burned amount (incl. the migrated legacy OLAS)");
     }
 }
