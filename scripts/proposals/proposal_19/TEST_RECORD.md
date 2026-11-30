@@ -7,7 +7,7 @@ solc 0.8.30. The CI workflow excludes `test/proposals/*`, so these focused resul
 
 | Source | proposalId | descriptionHash |
 |---|---|---|
-| Forge builder `Proposal19.run()` | `0xede4f49d7410554bd9bed94a20d5e906a41a210af87c72b5e5b2d308de4c2859` | `0x41bfb0406e08bf379f0bc1776757b3ec144c1e87035546e6e1db0deba5c75907` |
+| Forge builder `Proposal19.run()` | `0x006f17141b26704ccdddd3440dfbbe160a9d6f20330c113932676be4d2114647` | `0x41bfb0406e08bf379f0bc1776757b3ec144c1e87035546e6e1db0deba5c75907` |
 | `annotate.js` (decodes `calldata.json`) | same | same |
 | `Proposal19Artifacts` (recomputed from committed artifacts) | same | same |
 
@@ -27,7 +27,7 @@ node scripts/proposals/proposal_19/annotate.js "..."  &&  git diff --exit-code .
 |---|---|---|---|
 | `Proposal19ForkL1` | Ethereum | PASS | all 15 entries execute as the Timelock; 8 funded tickets accepted; Timelock spends exactly 0.00084 ETH |
 | `Proposal19PolygonLeg` | Polygon | PASS | old paused+emptied; new holds 98,400.91; synced to dust |
-| `Proposal19GnosisLeg` | Gnosis | PASS | new holds 2,666,270.91; withheld armed (request/relay) |
+| `Proposal19GnosisLeg` | Gnosis | PASS | new holds 2,691,631.26; withheld armed (request/relay) |
 | `Proposal19OptimismLeg` | Optimism | PASS | new holds 224,731.64; synced |
 | `Proposal19BaseLeg` | Base | PASS | new holds 1,379,805.79; synced |
 | `Proposal19CeloLeg` | Celo | PASS | new holds 724.80; synced |

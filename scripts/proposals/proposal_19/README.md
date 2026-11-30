@@ -8,7 +8,7 @@ a separate **legacy Celo** leg that bridges a superseded wrapped-OLAS balance ba
 | entry | chain | route | action |
 |---|---|---|---|
 | 0 | Polygon | FxRoot → FxGovernorTunnel | migrate, restore 98,400.9117 OLAS |
-| 1 | Gnosis | AMB → HomeMediator | migrate, restore 2,666,270.9086 OLAS (request/relay sync) |
+| 1 | Gnosis | AMB → HomeMediator | migrate, restore 2,691,631.2647 OLAS (request/relay sync) |
 | 2 | Optimism | OP-stack L1CDM | migrate, restore 224,731.6378 OLAS |
 | 3 | Base | OP-stack L1CDM | migrate, restore 1,379,805.7863 OLAS |
 | 4 | Celo | OP-stack L1CDM | migrate, restore 724.8032 OLAS |
@@ -17,7 +17,7 @@ a separate **legacy Celo** leg that bridges a superseded wrapped-OLAS balance ba
 | 10–13 | **Robinhood** | 4 retryable tickets (its Inbox) | migrate, restore **20,820.4836 OLAS** |
 | 14 | **Celo (legacy)** | OP-stack L1CDM | pause legacy dispenser, migrate wrapped OLAS to the mediator, **bridge it back to Ethereum (Wormhole) to the OLAS Burner** — **38,627.2796** wrapped OLAS burned |
 
-**proposalId:** `0xede4f49d7410554bd9bed94a20d5e906a41a210af87c72b5e5b2d308de4c2859`
+**proposalId:** `0x006f17141b26704ccdddd3440dfbbe160a9d6f20330c113932676be4d2114647`
 **descriptionHash:** `0x41bfb0406e08bf379f0bc1776757b3ec144c1e87035546e6e1db0deba5c75907`
 **Total ETH value:** `840000000000000` wei (0.00084 ETH) — **eight** retryable tickets (Arbitrum + Robinhood) at `0.000105` each.
 
@@ -29,14 +29,14 @@ committed figures are Phase-0 reads (2026-11-29 / Robinhood & legacy Celo 2026-1
 immediately before execution. The legacy-Celo amount is bridged through Wormhole, which truncates sub-1e10-wei
 dust (left with the mediator) — expected and negligible.
 
-**Superseded by the 2026-11-30 old-dispenser settlement.** The per-chain figures above are Phase-0 reads taken
-*before* the staking-incentive settlement executed on 2026-11-30 (the outstanding `claimStakingIncentivesBatch`
-/ `retain` calls on the old Ethereum dispenser). Those claims **bridge the settled incentives to the old L2
-target dispensers this proposal
-migrates from**, raising each chain's balance as its bridge delivery finalises (asynchronously, per chain). Every
-per-chain `migrate` / `updateWithheldAmountMaintenance` amount here is therefore now a **stale lower bound**:
-before building the execution-time proposal 19, re-read each old target-dispenser's live OLAS balance **after that
-chain's settlement delivery has landed** (confirm the bridged incentive credited), and rebuild. Same
+**Updated for the 2026-11-30 old-dispenser settlement.** The staking-incentive settlement executed on
+2026-11-30 (the outstanding `claimStakingIncentivesBatch` / `retain` calls on the old Ethereum dispenser)
+bridged all of its settled incentives to **Gnosis** — the only chain with outstanding incentives this cycle.
+Its old target-dispenser balance rose from the Phase-0 `2,666,270.9086` to **`2,691,631.2647`** (both
+deliveries completed; dispenser paused with `withheldAmount` == balance), and the Gnosis amount above is
+updated accordingly (`proposalId` regenerated). The other chains received no settled incentive and are
+unchanged. The amounts nonetheless remain **execution-time parameters**: re-confirm every old target-dispenser's
+live OLAS balance immediately before execution per the standard rule. Same
 "amounts are parameters" rule, with a known new cause — do not execute on the figures below.
 
 ## Legacy Celo recovery (entry 14) — bridge back and burn

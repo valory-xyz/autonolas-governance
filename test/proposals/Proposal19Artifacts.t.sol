@@ -12,7 +12,7 @@ import {Proposal19} from "../../scripts/proposals/proposal_19/Proposal19.s.sol";
 /// Run: cd <repo> && forge test --match-contract Proposal19Artifacts -vv
 contract Proposal19Artifacts is Test {
     // Committed values — must match README.md / proposal_19.html / the submitted proposal.
-    bytes32 constant EXPECTED_PROPOSAL_ID = 0xede4f49d7410554bd9bed94a20d5e906a41a210af87c72b5e5b2d308de4c2859;
+    bytes32 constant EXPECTED_PROPOSAL_ID = 0x006f17141b26704ccdddd3440dfbbe160a9d6f20330c113932676be4d2114647;
     bytes32 constant EXPECTED_DESC_HASH   = 0x41bfb0406e08bf379f0bc1776757b3ec144c1e87035546e6e1db0deba5c75907;
     // 8 retryable tickets (Arbitrum + Robinhood), each maxSubmissionCost(90e12) + gasLimit(3e5)*maxFeePerGas(5e7).
     uint256 constant EXPECTED_TOTAL_VALUE = 840000000000000;

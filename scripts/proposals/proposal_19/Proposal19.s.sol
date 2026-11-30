@@ -90,7 +90,7 @@ abstract contract Proposal19Builder {
 
     // ---- per-chain migrated OLAS balance (Phase-0 reads, 2026-11-29). Re-verify before execute. ----
     uint256 internal constant POLYGON_BAL = 98400911699168997826922;
-    uint256 internal constant GNOSIS_BAL = 2666270908590375917380003;
+    uint256 internal constant GNOSIS_BAL = 2691631264699964991450013;
     uint256 internal constant OPTIMISM_BAL = 224731637798099354993321;
     uint256 internal constant BASE_BAL = 1379805786264393888298865;
     uint256 internal constant CELO_BAL = 724803184080679919015;
