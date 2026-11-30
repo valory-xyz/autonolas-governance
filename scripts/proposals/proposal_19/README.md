@@ -29,6 +29,16 @@ committed figures are Phase-0 reads (2026-11-29 / Robinhood & legacy Celo 2026-1
 immediately before execution. The legacy-Celo amount is bridged through Wormhole, which truncates sub-1e10-wei
 dust (left with the mediator) — expected and negligible.
 
+**Superseded by the 2026-11-30 old-dispenser settlement.** The per-chain figures above are Phase-0 reads taken
+*before* the staking-incentive settlement executed on 2026-11-30 (the outstanding `claimStakingIncentivesBatch`
+/ `retain` calls on the old Ethereum dispenser). Those claims **bridge the settled incentives to the old L2
+target dispensers this proposal
+migrates from**, raising each chain's balance as its bridge delivery finalises (asynchronously, per chain). Every
+per-chain `migrate` / `updateWithheldAmountMaintenance` amount here is therefore now a **stale lower bound**:
+before building the execution-time proposal 19, re-read each old target-dispenser's live OLAS balance **after that
+chain's settlement delivery has landed** (confirm the bridged incentive credited), and rebuild. Same
+"amounts are parameters" rule, with a known new cause — do not execute on the figures below.
+
 ## Legacy Celo recovery (entry 14) — bridge back and burn
 
 The superseded Celo dispenser `0xb4096d…` holds **Wormhole-wrapped canonical OLAS** (`chainId 2` / nativeContract
