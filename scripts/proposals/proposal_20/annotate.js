@@ -20,12 +20,40 @@ const ADDR = {
     "0xc096362fa6f4a4b1a9ea68b1043416f3381ce300": { label: "Tokenomics (Ethereum)", chain: 1 },
     "0xa0da53447c0f6c4987964d8463da7e6628b30f82": { label: "Treasury (Ethereum)", chain: 1 },
     "0x78bd94f48cae623cc74828ecbfebe3bdf428d83d": { label: "Dispenser proxy (Ethereum)", chain: 1 },
+    // L1 bridge entrypoints (called by the Timelock)
+    "0x4c36d2919e407f0cc2ee3c993ccf8ac26d9ce64e": { label: "AMB foreign bridge → Gnosis (Ethereum)", chain: 1 },
+    "0xfe5e5d361b2ad62c541bab87c45a0b9b018389a2": { label: "FxRoot → Polygon (Ethereum)", chain: 1 },
+    "0x25ace71c97b33cc4729cf772ae268934f7ab5fa1": { label: "L1CrossDomainMessenger → Optimism (Ethereum)", chain: 1 },
+    "0x866e82a600a1414e583f7f13623f1ac5d58b0afa": { label: "L1CrossDomainMessenger → Base (Ethereum)", chain: 1 },
+    // L2 governance mediators (marketplace owners)
+    "0x15bd56669f57192a97df41a2aa8f4403e9491776": { label: "HomeMediator (Gnosis)", chain: 100 },
+    "0x9338b5153ae39bb89f50468e608ed9d764b755fd": { label: "FxGovernorTunnel (Polygon)", chain: 137 },
+    "0x87c511c8ae3faf0063b3f3cf9c6ab96c4aa5c60c": { label: "OptimismMessenger (Optimism)", chain: 10 },
+    "0xe49cb081e8d96920c38aa7ab90cb0294ab4bc8ea": { label: "OptimismMessenger (Base)", chain: 8453 },
+    // L2 MechMarketplace proxies
+    "0x735faab1c4ec41128c367afb5c3bac73509f70bb": { label: "MechMarketplace (Gnosis)", chain: 100 },
+    "0x343f2b005cf6d70ba610cd9f1f1927049414b582": { label: "MechMarketplace (Polygon)", chain: 137 },
+    "0x46c0d07f55d4f9b5eed2fc9680b5953e5fd7b461": { label: "MechMarketplace (Optimism)", chain: 10 },
+    "0xf24ee42eda0fc9b33b7d41b06ee8ccd2ef7c5020": { label: "MechMarketplace (Base)", chain: 8453 },
+    // Nevermined subscription mech factories (disabled by this proposal)
+    "0x65fd74c29463afe08c879a3020323dd7df02da57": { label: "MechFactoryNvmSubscriptionNative (Gnosis)", chain: 100 },
+    "0x43fb32f25dce34eb76c78c7a42c8f40f84bcd237": { label: "MechFactoryNvmSubscriptionTokenUSDC (Polygon)", chain: 137 },
+    "0x02c26437b292d86c5f4f21bbcce0771948274f84": { label: "MechFactoryNvmSubscriptionTokenUSDC (Optimism)", chain: 10 },
+    "0x847bbe8b474e0820215f818858e23f5f5591855a": { label: "MechFactoryNvmSubscriptionNative (Base)", chain: 8453 },
+    "0x7bed01f8482ff686f025628e7780ca6c1f0559fc": { label: "MechFactoryNvmSubscriptionTokenUSDC (Base)", chain: 8453 },
 };
 
 const SELSIG = {
     "0xd5297793": "changeManagers(address,address,address)",
     "0x63096509": "setPauseState(uint8)",
+    "0xdc8601b3": "requireToPassMessage(address,bytes,uint256)",
+    "0xb4720477": "sendMessageToChild(address,bytes)",
+    "0x3dbb202b": "sendMessage(address,bytes,uint32)",
 };
+// inner selectors
+const SEL_PMF  = "0xcd9e30d9"; // processMessageFromForeign(bytes)  (Gnosis HomeMediator)
+const SEL_PMS  = "0xd3042d2b"; // processMessageFromSource(bytes)   (OptimismMessenger)
+const SEL_SMFS = "0x087f08d4"; // setMechFactoryStatuses(address[],bool[])
 // changeManagers has a different 1st parameter name on Tokenomics vs Treasury; the 3rd is the
 // dispenser in both (zero args are skipped by the setter, leaving the other managers unchanged).
 const MANAGER_ARGS = {
@@ -33,7 +61,71 @@ const MANAGER_ARGS = {
     "0xa0da53447c0f6c4987964d8463da7e6628b30f82": ["tokenomics", "depository", "dispenser"],
 };
 const PAUSE_STATE = { "0": "Unpaused", "1": "DevIncentivesPaused", "2": "StakingIncentivesPaused", "3": "AllPaused" };
-const EXPLORER = { 1: "https://etherscan.io/address/" };
+const EXPLORER = {
+    1: "https://etherscan.io/address/",
+    100: "https://gnosisscan.io/address/",
+    137: "https://polygonscan.com/address/",
+    10: "https://optimistic.etherscan.io/address/",
+    8453: "https://basescan.org/address/",
+};
+const CHAIN_NAME = { 1: "Ethereum", 100: "Gnosis", 137: "Polygon", 10: "Optimism", 8453: "Base" };
+
+// Unpack the mediator multicall buffer: concatenated (target[20] | value[uint96=12] | len[uint32=4] | data[len]).
+function unpackMulticall(hex) {
+    const b = hex.replace(/^0x/, "");
+    const calls = [];
+    let off = 0;
+    while (off + 72 <= b.length) {
+        const target = "0x" + b.slice(off, off + 40); off += 40;
+        const value = BigInt("0x" + b.slice(off, off + 24)); off += 24;
+        const len = parseInt(b.slice(off, off + 8), 16); off += 8;
+        const data = "0x" + b.slice(off, off + len * 2); off += len * 2;
+        calls.push({ target, value, data });
+    }
+    return calls;
+}
+// Decode one inner setMechFactoryStatuses(address[],bool[]) call into rows.
+function decodeInnerFactoryCall(c) {
+    const rows = [];
+    rows.push(["marketplace", addrSpan(c.target)]);
+    const sel = c.data.slice(0, 10);
+    if (sel !== SEL_SMFS) {
+        rows.push(["inner call", `<span class="warn">unexpected inner selector ${esc(sel)} — verify</span>`]);
+        return rows;
+    }
+    const [factories, statuses] = abi.decode(["address[]", "bool[]"], "0x" + c.data.slice(10));
+    rows.push(["inner call", `<code>setMechFactoryStatuses(address[],bool[])</code>`]);
+    for (let i = 0; i < factories.length; i++) {
+        rows.push([`factory[${i}]`, `${addrSpan(factories[i])} <span class="lbl">// status → ${statuses[i] ? "true (enabled)" : "false (disabled)"}</span>`]);
+    }
+    return rows;
+}
+// Decode a bridged entry (requireToPassMessage / sendMessageToChild / sendMessage) down to the inner
+// marketplace call, so the HTML shows exactly which factory is disabled on which chain.
+function decodeBridged(sel, calldata) {
+    const rows = [];
+    let packed;
+    if (sel === "0xdc8601b3") { // Gnosis: requireToPassMessage(mediator, inner, gas); inner = processMessageFromForeign(bytes)
+        const [mediator, inner, gas] = abi.decode(["address", "bytes", "uint256"], "0x" + calldata.slice(10));
+        rows.push(["mediator", addrSpan(mediator)]);
+        rows.push(["bridge gas", `<span class="val">${gas.toString()}</span>`]);
+        if (inner.slice(0, 10) !== SEL_PMF) rows.push(["inner", `<span class="warn">expected processMessageFromForeign</span>`]);
+        [packed] = abi.decode(["bytes"], "0x" + inner.slice(10));
+    } else if (sel === "0xb4720477") { // Polygon: sendMessageToChild(tunnel, packed)
+        const [tunnel, pk] = abi.decode(["address", "bytes"], "0x" + calldata.slice(10));
+        rows.push(["mediator (tunnel)", addrSpan(tunnel)]);
+        packed = pk;
+    } else if (sel === "0x3dbb202b") { // OP-stack: sendMessage(messenger, inner, gas); inner = processMessageFromSource(bytes)
+        const [messenger, inner, gas] = abi.decode(["address", "bytes", "uint32"], "0x" + calldata.slice(10));
+        rows.push(["mediator", addrSpan(messenger)]);
+        rows.push(["min gas", `<span class="val">${gas.toString()}</span>`]);
+        if (inner.slice(0, 10) !== SEL_PMS) rows.push(["inner", `<span class="warn">expected processMessageFromSource</span>`]);
+        [packed] = abi.decode(["bytes"], "0x" + inner.slice(10));
+    }
+    const calls = unpackMulticall(packed);
+    for (const c of calls) for (const r of decodeInnerFactoryCall(c)) rows.push(r);
+    return rows;
+}
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const addrSpan = (a) => {
@@ -67,6 +159,8 @@ function decodeEntry(e) {
     } else if (sel === "0x63096509") {
         const st = decoded[0].toString();
         rows.push(["pauseState", `<span class="val">${st}</span> <span class="lbl">// ${PAUSE_STATE[st] || "?"}</span>`]);
+    } else if (sel === "0xdc8601b3" || sel === "0xb4720477" || sel === "0x3dbb202b") {
+        for (const r of decodeBridged(sel, e.calldata)) rows.push(r);
     }
     return { sel, sig, rows };
 }
@@ -134,17 +228,20 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code);padding:.
 <h1>${esc(title)}</h1>
 <p class="meta">Generated from <code>calldata.json</code> &mdash; the same bytes the Forge builder emits, decoded rather than re-encoded.</p>
 
-<div class="box">All three entries are <strong>direct Ethereum</strong> Timelock calls: (0) set the Tokenomics contract's
-dispenser manager to the Dispenser proxy <code>0x78Bd94F4…</code>; (1) set the Treasury contract's dispenser manager to
-the same proxy (which authorises it for treasury withdrawals); (2) set that Dispenser proxy's pause state to
-<code>Unpaused</code>. In entries 0 and 1 the other manager arguments are passed as zero, so the setter leaves them
-unchanged. Total ETH value is <strong>0</strong>.</div>
+<div class="box">Seven entries, all <strong>value 0</strong>. Entries 0&ndash;2 are <strong>direct Ethereum</strong> Timelock calls:
+(0) set the Tokenomics contract's dispenser manager to the Dispenser proxy <code>0x78Bd94F4…</code>; (1) set the Treasury
+contract's dispenser manager to the same proxy (which authorises it for treasury withdrawals); (2) set that Dispenser
+proxy's pause state to <code>Unpaused</code> (in 0 and 1 the other manager arguments are zero, left unchanged).
+Entries 3&ndash;6 are <strong>bridged</strong> to each chain's governance mediator and retire the Nevermined subscription
+mech factories via <code>setMechFactoryStatuses(…, false)</code>: (3) Gnosis (AMB &rarr; HomeMediator), (4) Polygon
+(FxRoot &rarr; FxGovernorTunnel), (5) Optimism and (6) Base (OP-stack L1CrossDomainMessenger &rarr; OptimismMessenger);
+Base disables two factories (native and USDC), the others one each. Total ETH value is <strong>0</strong>.</div>
 
 <table>
 <tr><th>proposalId</th><td><code>${proposalId}</code></td></tr>
 <tr><th>proposalId (uint)</th><td><code>${ethers.BigNumber.from(proposalId).toString()}</code></td></tr>
 <tr><th>descriptionHash</th><td><code>${descriptionHash}</code></td></tr>
-<tr><th>entries</th><td><span class="val">${entries.length}</span> &mdash; 3 direct L1</td></tr>
+<tr><th>entries</th><td><span class="val">${entries.length}</span> &mdash; 3 direct L1 + 4 bridged NVM retirement</td></tr>
 <tr><th>total value</th><td><span class="val">0</span> wei</td></tr>
 </table>
 
