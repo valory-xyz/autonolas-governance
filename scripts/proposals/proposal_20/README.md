@@ -1,16 +1,20 @@
-# Proposal 20 — protocol maintenance
+# Proposal 20 — Dispenser cutover + Nevermined mech-factory retirement
 
-Three Governor actions, all on Ethereum, all **value 0** (no prefund required), all direct Timelock calls.
+Seven Governor actions, all **value 0** (no prefund required). Entries 0–2 are direct Ethereum Timelock calls (the staking-incentive Dispenser cutover); entries 3–6 are bridged to each chain's governance mediator (retire the Nevermined subscription mech factories).
 
-| # | Target | Call |
+| # | Chain / target | Call |
 |---|---|---|
-| a | Tokenomics `0xc096362fa6f4A4B1a9ea68b1043416f3381ce300` | `changeManagers(0, 0, 0x78Bd94F4…D83D)` — set the Tokenomics **dispenser** manager to the Dispenser proxy (the zero `treasury`/`depository` args leave those managers unchanged) |
-| b | Treasury `0xa0DA53447C0f6C4987964d8463da7e6628B30f82` | `changeManagers(0, 0, 0x78Bd94F4…D83D)` — set the Treasury **dispenser** manager to the same Dispenser proxy (the zero `tokenomics`/`depository` args leave those unchanged). This authorises the proxy for `withdrawToAccount` |
-| c | Dispenser proxy `0x78Bd94F48CAe623CC74828eCbFEBE3bDF428D83D` | `setPauseState(0)` — set the pause state to **Unpaused** |
+| 0 | Tokenomics `0xc096362fa6f4A4B1a9ea68b1043416f3381ce300` (Ethereum) | `changeManagers(0, 0, 0x78Bd94F4…D83D)` — set the Tokenomics **dispenser** manager to the Dispenser proxy (zero `treasury`/`depository` args left unchanged) |
+| 1 | Treasury `0xa0DA53447C0f6C4987964d8463da7e6628B30f82` (Ethereum) | `changeManagers(0, 0, 0x78Bd94F4…D83D)` — set the Treasury **dispenser** manager to the same proxy; authorises it for `withdrawToAccount` |
+| 2 | Dispenser proxy `0x78Bd94F48CAe623CC74828eCbFEBE3bDF428D83D` (Ethereum) | `setPauseState(0)` — **Unpaused** |
+| 3 | AMB foreign bridge `0x4C36d291…` → HomeMediator → Gnosis marketplace `0x735FAAb1…` | `setMechFactoryStatuses([0x65fd74C2…], [false])` — disable the native subscription factory |
+| 4 | FxRoot `0xfe5e5D36…` → FxGovernorTunnel → Polygon marketplace `0x343F2B00…` | `setMechFactoryStatuses([0x43fB32f2…], [false])` — disable the USDC subscription factory |
+| 5 | L1CrossDomainMessenger `0x25ace71c…` → OptimismMessenger → Optimism marketplace `0x46C0D07F…` | `setMechFactoryStatuses([0x02C26437…], [false])` — disable the USDC subscription factory |
+| 6 | L1CrossDomainMessenger `0x866E82a6…` → OptimismMessenger → Base marketplace `0xf24eE42e…` | `setMechFactoryStatuses([0x847bBE8b…, 0x7beD01f8…], [false, false])` — disable the native and USDC subscription factories |
 
-**Pre-computed proposalId:** `0x054aae970098f66ac399a88faf6f5181848ed56798c5bdb3a728160640a6ca59`
-**descriptionHash:** `0xc40673405bffa67856fedaeaa6728fa7526bdc161666d8a7f1d6a7426dc888f0`
-**Total ETH value:** `0` wei
+**Pre-computed proposalId:** `0xf2629c35eb59faadfd48fcba22f2216a4dbc8f80afaf4a7dd36b43ab7cbf87b0`
+**descriptionHash:** `0xb7cc3671784ce0f983f12f2347c5b52d63f1bdaafc53cd99109e1ad7fd23bf03`
+**Total ETH value:** `0` wei (the bridge dispatches are AMB / FxPortal / OP-stack, which carry no L1 value)
 
 ## Reproduce & verify
 
@@ -24,9 +28,11 @@ forge script scripts/proposals/proposal_20/Proposal20.s.sol:Proposal20 --sig "ru
 forge test --match-contract Proposal20Artifacts -vv
 
 # 3) Regenerate the decoded HTML from calldata.json and confirm it is byte-identical to the committed file
-node scripts/proposals/proposal_20/annotate.js "Proposal 20 — protocol maintenance"
+node scripts/proposals/proposal_20/annotate.js "Proposal 20 — Dispenser cutover + Nevermined mech-factory retirement"
 git diff --exit-code scripts/proposals/proposal_20/proposal_20.html
 ```
+
+`annotate.js` decodes each bridged entry down to the inner `setMechFactoryStatuses(…, false)` and recomputes the proposalId independently (ethers), so the HTML, `calldata.json` and the Forge builder all agree on `0xf2629c35…`.
 
 `run()` and `annotate.js` both print the proposalId, and it matches the live
 `GovernorOLAS.hashProposal(targets, values, calldatas, descriptionHash)`.
@@ -34,10 +40,16 @@ git diff --exit-code scripts/proposals/proposal_20/proposal_20.html
 ## Fork test
 
 ```bash
-ETH_RPC_URL=<rpc> forge test --match-contract Proposal20ForkL1 -vv   # executes a+b+c as the Timelock
+ETH_RPC_URL=<rpc> forge test --match-contract Proposal20ForkL1 -vv   # executes all 7 entries as the Timelock
+# destination legs — one per chain (the bridge delivers the inner call as the marketplace owner):
+GNOSIS_RPC_URL=<rpc>   forge test --match-test test_gnosis   -vv
+POLYGON_RPC_URL=<rpc>  forge test --match-test test_polygon  -vv
+OPTIMISM_RPC_URL=<rpc> forge test --match-test test_optimism -vv
+BASE_RPC_URL=<rpc>     forge test --match-test test_base     -vv
 ```
 
-- **`Proposal20ForkL1`** asserts, pre→post: Tokenomics `dispenser` `0x5650300f… → 0x78Bd94F4…`; Treasury `dispenser` `0x5650300f… → 0x78Bd94F4…`; the Dispenser proxy `paused() 2 → 0`. It then proves the **old** Dispenser can no longer pull from the Treasury (`withdrawToAccount` from the old Dispenser reverts, because `dispenser` is now the new proxy).
+- **`Proposal20ForkL1`** executes all 7 entries as the Timelock. It asserts, pre→post: Tokenomics `dispenser` `0x5650300f… → 0x78Bd94F4…`; Treasury `dispenser` `0x5650300f… → 0x78Bd94F4…`; the Dispenser proxy `paused() 2 → 0`; and that the **old** Dispenser can no longer pull from the Treasury. The four bridge dispatches (entries 3–6) execute without reverting.
+- **`Proposal20NvmLegs`** forks each destination chain and executes the proposal's exact inner marketplace calldata **as the marketplace owner (the governance mediator)**, asserting every targeted Nevermined factory flips `mapMechFactories` from `true` (enabled) to `false` (disabled). The bridge wrapper itself is byte-identical to proposal 17's already-executed marketplace legs.
 
 Pinned fork block, hash, command and result are in [`TEST_RECORD.md`](./TEST_RECORD.md). (The CI workflow excludes `test/proposals/*`, so these results travel with the proposal.)
 
@@ -69,6 +81,7 @@ Submit early to pipeline (fixed calldata), but **do not execute** until all of t
 3. **Celo consumer-release prerequisite (for proposal 18 / the ① Celo wrapper revoke).** Confirm the Celo consumer
    releases are live and smoke-tested before that revoke executes; carried here in the execution instructions.
 4. **Execution order.** Proposal 20 executes **after** proposal 19 (the L2 migration) — see proposal 19's gates.
+5. **NVM legs (entries 3–6) carry no extra gate.** The Nevermined factory retirement is independent of the dispenser cutover: `setMechFactoryStatuses(…, false)` only removes the factory from the marketplace allowlist, which blocks **new** mech creation via that factory; existing mechs and subscription users are unaffected (`mapMechFactories` is read only in `createMech`). The legs are bundled here for efficiency, so they inherit proposal 20's execution timing but add no reserve-receipt dependency of their own.
 
 `Proposal20ForkL1` covers the manager/authorisation and pause-state transitions; the end-to-end claim rehearsal
 above is the submission-time `execute()` simulation (proposal checklist, step 4).
