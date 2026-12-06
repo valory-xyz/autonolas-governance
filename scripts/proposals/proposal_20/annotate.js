@@ -94,7 +94,7 @@ function decodeInnerFactoryCall(c) {
         return rows;
     }
     const [factories, statuses] = abi.decode(["address[]", "bool[]"], "0x" + c.data.slice(10));
-    rows.push(["inner call", `<code>setMechFactoryStatuses(address[],bool[])</code>`]);
+    rows.push(["inner call", "<code>setMechFactoryStatuses(address[],bool[])</code>"]);
     for (let i = 0; i < factories.length; i++) {
         rows.push([`factory[${i}]`, `${addrSpan(factories[i])} <span class="lbl">// status → ${statuses[i] ? "true (enabled)" : "false (disabled)"}</span>`]);
     }
@@ -109,7 +109,7 @@ function decodeBridged(sel, calldata) {
         const [mediator, inner, gas] = abi.decode(["address", "bytes", "uint256"], "0x" + calldata.slice(10));
         rows.push(["mediator", addrSpan(mediator)]);
         rows.push(["bridge gas", `<span class="val">${gas.toString()}</span>`]);
-        if (inner.slice(0, 10) !== SEL_PMF) rows.push(["inner", `<span class="warn">expected processMessageFromForeign</span>`]);
+        if (inner.slice(0, 10) !== SEL_PMF) rows.push(["inner", "<span class=\"warn\">expected processMessageFromForeign</span>"]);
         [packed] = abi.decode(["bytes"], "0x" + inner.slice(10));
     } else if (sel === "0xb4720477") { // Polygon: sendMessageToChild(tunnel, packed)
         const [tunnel, pk] = abi.decode(["address", "bytes"], "0x" + calldata.slice(10));
@@ -119,7 +119,7 @@ function decodeBridged(sel, calldata) {
         const [messenger, inner, gas] = abi.decode(["address", "bytes", "uint32"], "0x" + calldata.slice(10));
         rows.push(["mediator", addrSpan(messenger)]);
         rows.push(["min gas", `<span class="val">${gas.toString()}</span>`]);
-        if (inner.slice(0, 10) !== SEL_PMS) rows.push(["inner", `<span class="warn">expected processMessageFromSource</span>`]);
+        if (inner.slice(0, 10) !== SEL_PMS) rows.push(["inner", "<span class=\"warn\">expected processMessageFromSource</span>"]);
         [packed] = abi.decode(["bytes"], "0x" + inner.slice(10));
     }
     const calls = unpackMulticall(packed);
