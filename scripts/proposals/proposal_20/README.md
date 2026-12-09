@@ -18,6 +18,17 @@ Nine Governor actions, all **value 0** (no prefund required). Entries 0–2 are 
 **descriptionHash:** `0x5d0100d029f70b7cc22f3cc4755a62b6aeb2c29acdea95e5527b437a2ef1d905`
 **Total ETH value:** `0` wei (the bridge dispatches are AMB / FxPortal / OP-stack, which carry no L1 value)
 
+## Status — submitted on-chain
+
+Submitted to GovernorOLAS `0x060D0CBdDFb0498d610E2EF55C01516B5B1251E6` on **2026-12-08 19:46:23 UTC**
+(submission tx `0xf8da513babc59a3c47c87adfec6b72098f01a898ca9eca6738b306a206a46225`, block 26,587,648; proposer
+Safe nonce 242). The on-chain proposalId equals the committed `0x4e077e4b…228b4`, so `main` documents exactly
+the proposal that is live.
+
+- Voting opens ~**2026-12-10 15:29 UTC** (snapshot block 26,600,739) and closes ~**2026-12-13 08:55 UTC**
+  (deadline block 26,620,375) — `votingDelay` 13,091 blocks, `votingPeriod` 19,636 blocks.
+- With the `governorDelay` of 157,092 s (~43.64 h), earliest execution is ~**2026-12-15 04:32 UTC**.
+
 ## Reproduce & verify
 
 ```bash
@@ -43,18 +54,17 @@ git diff --exit-code scripts/proposals/proposal_20/proposal_20.html
 
 ```bash
 ETH_RPC_URL=<rpc> forge test --match-contract Proposal20ForkL1 -vv   # executes all 9 entries as the Timelock
-# destination legs — one per chain (the bridge delivers the inner call as the L2 contract's owner):
-GNOSIS_RPC_URL=<rpc>   forge test --match-test test_gnosis          -vv
-POLYGON_RPC_URL=<rpc>  forge test --match-test test_polygon         -vv
-OPTIMISM_RPC_URL=<rpc> forge test --match-test test_optimism        -vv
-BASE_RPC_URL=<rpc>     forge test --match-test test_base            -vv
-GNOSIS_RPC_URL=<rpc>   forge test --match-test test_gnosis_verifier -vv
-BASE_RPC_URL=<rpc>     forge test --match-test test_base_verifier   -vv
+# destination legs — reproduce the real bridge delivery through each chain's mediator.
+# Forks are pinned to pre-execution blocks (TEST_RECORD.md), so an ARCHIVE RPC is required:
+GNOSIS_RPC_URL=<archive> POLYGON_RPC_URL=<archive> OPTIMISM_RPC_URL=<archive> BASE_RPC_URL=<archive> \
+  forge test --match-contract Proposal20NvmLegs -vv
+GNOSIS_RPC_URL=<archive> BASE_RPC_URL=<archive> \
+  forge test --match-contract Proposal20VerifierLegs -vv
 ```
 
 - **`Proposal20ForkL1`** executes all 9 entries as the Timelock. It asserts, pre→post: Tokenomics `dispenser` `0x5650300f… → 0x78Bd94F4…`; Treasury `dispenser` `0x5650300f… → 0x78Bd94F4…`; the Dispenser proxy `paused() 2 → 0`; and that the **old** Dispenser can no longer pull from the Treasury. The six bridge dispatches (entries 3–8) execute without reverting.
-- **`Proposal20NvmLegs`** forks each destination chain and executes the proposal's exact inner marketplace calldata **as the marketplace owner (the governance mediator)**, asserting every targeted Nevermined factory flips `mapMechFactories` from `true` (enabled) to `false` (disabled). The bridge wrapper itself is byte-identical to proposal 17's already-executed marketplace legs.
-- **`Proposal20VerifierLegs`** forks Gnosis and Base and executes the proposal's exact inner verifier calldata **as the verifier owner (the governance mediator)**, asserting the legacy StakingToken implementation flips `mapImplementations` from `true` (whitelisted) to `false` (removed) while `implementationsCheck` **remains `true`** (the whitelist stays enforced). The bridge wrapper is byte-identical to the NVM legs.
+- **`Proposal20NvmLegs`** forks each destination chain and **delivers the proposal's own L1 entry through the governance mediator's bridge entrypoint** (`processMessageFromForeign` / `processMessageFromSource` / `processMessageFromRoot`) as the chain's relayer, with the cross-domain sender spoofed to the Timelock. It asserts the entry dispatches via the expected L1 entrypoint, `owner() == mediator`, the L2 gas fits the 2M bridged limit, and every targeted Nevermined factory flips `mapMechFactories` from `true` (enabled) to `false` (disabled). The bridge wrapper is byte-identical to proposal 17's already-executed marketplace legs.
+- **`Proposal20VerifierLegs`** forks Gnosis and Base and delivers entries 7–8 the same way (shared `Proposal20LegBase`), asserting the legacy StakingToken implementation flips `mapImplementations` from `true` (whitelisted) to `false` (removed) while `implementationsCheck` **remains `true`** (the whitelist stays enforced).
 
 Pinned fork block, hash, command and result are in [`TEST_RECORD.md`](./TEST_RECORD.md). (The CI workflow excludes `test/proposals/*`, so these results travel with the proposal.)
 
@@ -71,13 +81,19 @@ Pinned fork block, hash, command and result are in [`TEST_RECORD.md`](./TEST_REC
 
 ## Execution gates
 
-Submit early to pipeline (fixed calldata), but **do not execute** until all of these hold:
+Submit early to pipeline (fixed calldata). Once queued, `GovernorOLAS.execute` is **permissionless** — anyone can
+call it, so the items below are a **preferred ordering, not an enforceable hold**. Gate 2 is the one real
+pre-execution requirement (the recorded `execute()` rehearsal):
 
-1. **Reserve-receipt hold.** Proposal 20 repoints L1 to the new Dispenser proxy and unpauses it. The withheld
-   amounts migrated by proposal 19 must have **landed on the new L1 proxy and been reconciled** first: read
-   `mapChainIdWithheldAmounts(chainId)` on the new proxy `0x78Bd94F4…` for every chain and confirm each equals the
-   post-replay, bridge-normalised expected credit (Gnosis after its permissionless relay; 0-balance chains expect
-   0). **Unpausing before the credits land makes the new Dispenser bridge fresh OLAS instead of netting.**
+1. **Reserve-receipt reconciliation (preference, timing-only).** Proposal 20 repoints L1 to the new Dispenser
+   proxy and unpauses it. It reads cleaner to execute **after** proposal 19's withheld amounts have landed on the
+   new L1 proxy — read `mapChainIdWithheldAmounts(chainId)` on `0x78Bd94F4…` and confirm each equals the
+   post-replay, bridge-normalised credit (Gnosis after its permissionless relay; not-yet-credited chains read 0).
+   But executing first is **safe**: `Dispenser.syncWithheldAmount` does not depend on the pause state or the
+   manager wiring, so late syncs still credit. The only effect is timing — a staking-incentive claim for a
+   chain whose credit hasn't landed yet is paid **in full** instead of netted; once the credit lands, later
+   claims net against it and the over-paid portion is returned via `refundFromStaking`. So this is an ordering
+   preference, not a precondition (the migrate-landed half is already met 8/8).
 2. **Governor/Timelock + dev/staking claim rehearsal (required, recorded).** Run the full `execute()` fork
    simulation through GovernorOLAS + the Timelock (not just the direct-call `Proposal20ForkL1`), then — against the
    newly-active proxy — rehearse a **dev-incentive claim** and a **staking-incentive settlement** and confirm they

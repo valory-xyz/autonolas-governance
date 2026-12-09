@@ -5,6 +5,11 @@ staking verifiers as entries 7–8, on top of the 2026-12-03 Nevermined mech-fac
 3–6). `forge 1.5.1`, solc 0.8.30 (profile default). The CI workflow excludes `test/proposals/*`, so these
 focused results are retained here with the proposal artifacts.
 
+**Submitted on-chain 2026-12-08 19:46:23 UTC** — GovernorOLAS `0x060D0CBd…51E6`, submission tx
+`0xf8da513babc59a3c47c87adfec6b72098f01a898ca9eca6738b306a206a46225` (block 26,587,648, proposer Safe nonce
+242). The on-chain proposalId == the committed `0x4e077e4b…228b4`. Voting ~2026-12-10 15:29 → ~2026-12-13
+08:55 UTC; earliest execution ~2026-12-15 04:32 UTC (`governorDelay` ~43.64 h).
+
 ## Identity (4-way agreement)
 
 | Source | proposalId | descriptionHash |
@@ -77,18 +82,32 @@ relayer (sender spoofed to the Timelock), assert `verifier.owner() == mediator` 
 then assert the legacy implementation is removed (`mapImplementations` `true → false`) while
 `implementationsCheck` **remains `true`** (the trailing `setCheck=true` keeps the whitelist enforced). Removing
 an implementation only affects validation of NEW staking-instance deployments; already-deployed instances are
-unaffected. The measured L2 gas (≈90k Gnosis / ≈75k Base) matches the reviewer's independent simulation.
+unaffected. The measured L2 gas (≈90k Gnosis / ≈75k Base) matches an independent review simulation.
 
 ## Review follow-ups (2026-12-09)
 
-Applied after @mariapiamo's review:
+First-review feedback:
 1. **Bridged delivery, not a direct owner prank.** Both destination suites now deliver the proposal's own
    bytes through the mediator entrypoint as the bridge relayer (sender spoofed to the Timelock) and assert
    `owner() == mediator` + the bridged-gas fit — so a wrong owner can no longer pass the test and fail on
    delivery. Shared helper: `test/proposals/Proposal20LegBase.sol`.
 2. **Pinned blocks recorded.** The fork block and measured L2 gas of each PASS are recorded above.
-3. **No silent skip.** The leg suites fork at latest against public-RPC defaults (overridable per chain), so a
-   missing RPC fails loudly instead of logging `SKIP` and reporting PASS.
+3. **No silent skip.** The leg suites fail loudly on a missing RPC (no `SKIP`-as-PASS).
 4. **README regeneration title fixed** to `"Proposal 20 — protocol maintenance"`, so `annotate.js` regenerates
    `proposal_20.html` byte-identically (verified `git diff --exit-code` clean). Proposal identity is
    unchanged: `proposalId 0x4e077e4b…`, `descriptionHash 0x5d0100d0…`.
+
+Second-review (approval) follow-ups — none touch `Proposal20.s.sol` / `calldata.json` / `description.txt`:
+5. **Submitted-status recorded** (top of this file + README `## Status`): submission tx, block, voting window,
+   earliest execution.
+6. **README wording** updated — the leg suites are described as delivering *through the bridge*, not executing
+   "as the owner".
+7. **Execution gate 1 reworded** — `GovernorOLAS.execute` is permissionless and can't be held; the reserve-
+   receipt item is an ordering preference with a timing-only effect (pre-credit claims pay full then net once
+   the credit lands, `refundFromStaking` corrects), not a precondition.
+8. **Leg forks pinned** to the pre-execution blocks above (env-overridable RPC, archive required), so the
+   pre-state assertions stay valid after the proposal executes.
+9. **L1 entrypoint asserted** — each leg now checks the entry dispatches via the expected L1 bridge for its
+   chain (`_deliver`'s `expectedL1`), so a wrong-chain messenger would fail rather than silently pass.
+10. **README test commands** use `--match-contract` (the old `--match-test test_gnosis` also matched the
+    `_verifier` tests).

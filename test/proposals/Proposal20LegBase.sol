@@ -35,6 +35,12 @@ abstract contract Proposal20LegBase is Test {
     // Gas limit the L1 entries forward to L2 (AMB_GAS / OP_MIN_GAS in Proposal20); L2 execution must fit.
     uint256 internal constant BRIDGED_GAS_LIMIT = 2_000_000;
 
+    // L1 bridge entrypoints each entry must dispatch through (per chain; must match Proposal20.s.sol).
+    address internal constant AMB_FOREIGN = 0x4C36d2919e407f0Cc2Ee3c993ccF8ac26d9CE64e; // Gnosis
+    address internal constant FX_ROOT = 0xfe5e5D361b2ad62c541bAb87C45a0B9B018389a2; // Polygon
+    address internal constant OPTIMISM_L1CDM = 0x25ace71c97B33Cc4729CF772ae268934F7ab5fA1;
+    address internal constant BASE_L1CDM = 0x866E82a600A1414e583f7F13623F1aC5d58b0Afa;
+
     function setUp() public virtual {
         p = new Proposal20();
         vm.makePersistent(address(p));
@@ -72,14 +78,19 @@ abstract contract Proposal20LegBase is Test {
     }
 
     /// @dev Deliver entry `entry` to its mediator as the real relayer (cross-domain sender spoofed to the
-    ///      Timelock); assert every `ownedTargets` is owned by that mediator; assert the L2 gas consumed
-    ///      fits the bridged limit. Returns the mediator and the measured gas.
-    function _deliver(uint256 entry, address[] memory ownedTargets)
+    ///      Timelock); assert the entry bridges via `expectedL1`, that every `ownedTargets` is owned by the
+    ///      mediator, and that the L2 gas consumed fits the bridged limit. Returns the mediator and the gas.
+    function _deliver(uint256 entry, address expectedL1, address[] memory ownedTargets)
         internal
         returns (address mediator, uint256 gasUsed)
     {
+        address l1;
         bytes memory delivered;
-        (, mediator, delivered) = _leg(entry);
+        (l1, mediator, delivered) = _leg(entry);
+
+        // The entry must dispatch via the expected L1 bridge entrypoint for THIS chain (so a wrong-chain
+        // messenger can't pass against the forked chain's mediator).
+        assertEq(l1, expectedL1, "entry bridges via the wrong L1 entrypoint");
 
         // The governance mediator must own every target the inner calls hit, or the onlyOwner call reverts.
         for (uint256 k; k < ownedTargets.length; ++k) {
