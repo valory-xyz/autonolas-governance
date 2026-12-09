@@ -1,63 +1,67 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.25;
+pragma solidity ^0.8.30;
 
-import {Test, console2} from "forge-std/Test.sol";
-import {Proposal20} from "../../scripts/proposals/proposal_20/Proposal20.s.sol";
+import {console2} from "forge-std/Test.sol";
+import {Proposal20LegBase} from "./Proposal20LegBase.sol";
 
 interface IMkt {
-    function owner() external view returns (address);
     function mapMechFactories(address) external view returns (bool);
 }
 
-/// @dev Destination-leg proof for the four cross-chain NVM retirement legs. For each chain, fork it,
-///      take the exact inner marketplace calldata the proposal bridges (Proposal20.callsXxx()[0]),
-///      execute it AS the marketplace owner (the governance mediator the bridge delivers through),
-///      and assert every targeted factory flips from enabled (true) to disabled (false). The bridge
-///      wrapper itself (packAll/processMessageFromForeign/sendMessageToChild/sendMessage) is byte-
-///      identical to proposal 17's already-executed marketplace legs; this test covers the L2-side
-///      effect of the inner call.
-/// Run per chain with its RPC, e.g.:
-///   GNOSIS_RPC_URL=<rpc> forge test --match-test test_gnosis -vv
-contract Proposal20NvmLegs is Test {
-    Proposal20 p;
-    function setUp() public { p = new Proposal20(); }
+/// @dev Destination-leg proof for the four bridged Nevermined mech-factory retirements (entries 3–6:
+///      Gnosis, Polygon, Optimism, Base). Each test forks the chain and reproduces the REAL bridge
+///      delivery through the governance mediator (see Proposal20LegBase — so owner()==mediator and the
+///      bridged gas limit are both asserted), then checks every targeted factory flips enabled (true) ->
+///      disabled (false).
+///
+///      Forks at latest against a public RPC by default (override with <CHAIN>_RPC_URL), so a missing RPC
+///      fails loudly rather than reading as a pass. The block numbers of the recorded PASS runs are in
+///      TEST_RECORD.md. Run:
+///        GNOSIS_RPC_URL=.. POLYGON_RPC_URL=.. OPTIMISM_RPC_URL=.. BASE_RPC_URL=.. \
+///          forge test --match-contract Proposal20NvmLegs -vv
+contract Proposal20NvmLegs is Proposal20LegBase {
+    function _one(address a) internal pure returns (address[] memory f) {
+        f = new address[](1);
+        f[0] = a;
+    }
 
-    function _run(string memory rpcVar, Proposal20.Call[] memory cs, address[] memory factories) internal {
-        string memory rpc = vm.envOr(rpcVar, string(""));
-        if (bytes(rpc).length == 0) { console2.log("SKIP (no RPC):", rpcVar); return; }
-        vm.createSelectFork(rpc);
-        address mkt = cs[0].target;
-        address owner = IMkt(mkt).owner();
+    function _nvmLeg(uint256 entry, address mkt, address[] memory factories) internal {
         // pre: every targeted factory is enabled
         for (uint256 i; i < factories.length; ++i) {
             assertTrue(IMkt(mkt).mapMechFactories(factories[i]), "factory not enabled pre-exec");
         }
-        // deliver the exact inner call as the mediator/owner
-        vm.prank(owner);
-        (bool ok,) = mkt.call(cs[0].data);
-        assertTrue(ok, "setMechFactoryStatuses reverted");
+
+        address[] memory owned = new address[](1);
+        owned[0] = mkt;
+        _deliver(entry, owned);
+
         // post: every targeted factory is disabled
         for (uint256 i; i < factories.length; ++i) {
             assertFalse(IMkt(mkt).mapMechFactories(factories[i]), "factory not disabled post-exec");
         }
-        console2.log("OK leg, marketplace:", mkt);
+        console2.log("OK NVM leg, marketplace:", mkt);
     }
-
-    function _one(address a) internal pure returns (address[] memory f) { f = new address[](1); f[0] = a; }
 
     function test_gnosis() external {
-        _run("GNOSIS_RPC_URL", p.callsGnosis(), _one(0x65fd74C29463afe08c879a3020323DD7DF02DA57));
+        vm.createSelectFork(vm.envOr("GNOSIS_RPC_URL", string("https://rpc.gnosischain.com")));
+        _nvmLeg(3, 0x735FAAb1c4Ec41128c367AFb5c3baC73509f70bB, _one(0x65fd74C29463afe08c879a3020323DD7DF02DA57));
     }
+
     function test_polygon() external {
-        _run("POLYGON_RPC_URL", p.callsPolygon(), _one(0x43fB32f25dce34EB76c78C7A42C8F40F84BCD237));
+        vm.createSelectFork(vm.envOr("POLYGON_RPC_URL", string("https://polygon-bor-rpc.publicnode.com")));
+        _nvmLeg(4, 0x343F2B005cF6D70bA610CD9F1F1927049414B582, _one(0x43fB32f25dce34EB76c78C7A42C8F40F84BCD237));
     }
+
     function test_optimism() external {
-        _run("OPTIMISM_RPC_URL", p.callsOptimism(), _one(0x02C26437B292D86c5F4F21bbCcE0771948274f84));
+        vm.createSelectFork(vm.envOr("OPTIMISM_RPC_URL", string("https://optimism.drpc.org")));
+        _nvmLeg(5, 0x46C0D07F55d4F9B5Eed2Fc9680B5953e5fd7b461, _one(0x02C26437B292D86c5F4F21bbCcE0771948274f84));
     }
+
     function test_base() external {
+        vm.createSelectFork(vm.envOr("BASE_RPC_URL", string("https://mainnet.base.org")));
         address[] memory f = new address[](2);
         f[0] = 0x847bBE8b474e0820215f818858e23F5f5591855A;
         f[1] = 0x7beD01f8482fF686F025628e7780ca6C1f0559fc;
-        _run("BASE_RPC_URL", p.callsBase(), f);
+        _nvmLeg(6, 0xf24eE42edA0fc9b33B7D41B06Ee8ccD2Ef7C5020, f);
     }
 }

@@ -30,7 +30,7 @@ forge script scripts/proposals/proposal_20/Proposal20.s.sol:Proposal20 --sig "ru
 forge test --match-contract Proposal20Artifacts -vv
 
 # 3) Regenerate the decoded HTML from calldata.json and confirm it is byte-identical to the committed file
-node scripts/proposals/proposal_20/annotate.js "Proposal 20 — Dispenser cutover + Nevermined mech-factory retirement"
+node scripts/proposals/proposal_20/annotate.js "Proposal 20 — protocol maintenance"
 git diff --exit-code scripts/proposals/proposal_20/proposal_20.html
 ```
 
