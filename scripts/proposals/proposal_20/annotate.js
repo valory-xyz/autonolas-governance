@@ -41,6 +41,12 @@ const ADDR = {
     "0x02c26437b292d86c5f4f21bbcce0771948274f84": { label: "MechFactoryNvmSubscriptionTokenUSDC (Optimism)", chain: 10 },
     "0x847bbe8b474e0820215f818858e23f5f5591855a": { label: "MechFactoryNvmSubscriptionNative (Base)", chain: 8453 },
     "0x7bed01f8482ff686f025628e7780ca6c1f0559fc": { label: "MechFactoryNvmSubscriptionTokenUSDC (Base)", chain: 8453 },
+    // Staking verifiers (owned by each chain's governance mediator) and the legacy StakingToken
+    // implementations retired from their whitelists by this proposal
+    "0x1d59dade4faea7771ec7221420012d413175404c": { label: "StakingVerifier (Gnosis)", chain: 100 },
+    "0x10c5525f77f13b28f42c5626240c001c2d57cad4": { label: "StakingVerifier (Base)", chain: 8453 },
+    "0x9ffc6b45568dfb1a6a0d9577c6985b4b7cd46701": { label: "StakingToken legacy implementation (Gnosis)", chain: 100 },
+    "0x64003846b67d66afdfb03325fa4292b76fcf182f": { label: "StakingToken legacy implementation (Base)", chain: 8453 },
 };
 
 const SELSIG = {
@@ -54,6 +60,7 @@ const SELSIG = {
 const SEL_PMF  = "0xcd9e30d9"; // processMessageFromForeign(bytes)  (Gnosis HomeMediator)
 const SEL_PMS  = "0xd3042d2b"; // processMessageFromSource(bytes)   (OptimismMessenger)
 const SEL_SMFS = "0x087f08d4"; // setMechFactoryStatuses(address[],bool[])
+const SEL_SIS  = "0x0bea55ed"; // setImplementationsStatuses(address[],bool[],bool)
 // changeManagers has a different 1st parameter name on Tokenomics vs Treasury; the 3rd is the
 // dispenser in both (zero args are skipped by the setter, leaving the other managers unchanged).
 const MANAGER_ARGS = {
@@ -84,21 +91,30 @@ function unpackMulticall(hex) {
     }
     return calls;
 }
-// Decode one inner setMechFactoryStatuses(address[],bool[]) call into rows.
-function decodeInnerFactoryCall(c) {
-    const rows = [];
-    rows.push(["marketplace", addrSpan(c.target)]);
+// Decode one inner call into rows: either setMechFactoryStatuses (marketplace) or
+// setImplementationsStatuses (staking verifier).
+function decodeInnerCall(c) {
     const sel = c.data.slice(0, 10);
-    if (sel !== SEL_SMFS) {
-        rows.push(["inner call", `<span class="warn">unexpected inner selector ${esc(sel)} — verify</span>`]);
+    if (sel === SEL_SMFS) {
+        const rows = [["marketplace", addrSpan(c.target)]];
+        const [factories, statuses] = abi.decode(["address[]", "bool[]"], "0x" + c.data.slice(10));
+        rows.push(["inner call", "<code>setMechFactoryStatuses(address[],bool[])</code>"]);
+        for (let i = 0; i < factories.length; i++) {
+            rows.push([`factory[${i}]`, `${addrSpan(factories[i])} <span class="lbl">// status → ${statuses[i] ? "true (enabled)" : "false (disabled)"}</span>`]);
+        }
         return rows;
     }
-    const [factories, statuses] = abi.decode(["address[]", "bool[]"], "0x" + c.data.slice(10));
-    rows.push(["inner call", "<code>setMechFactoryStatuses(address[],bool[])</code>"]);
-    for (let i = 0; i < factories.length; i++) {
-        rows.push([`factory[${i}]`, `${addrSpan(factories[i])} <span class="lbl">// status → ${statuses[i] ? "true (enabled)" : "false (disabled)"}</span>`]);
+    if (sel === SEL_SIS) {
+        const rows = [["staking verifier", addrSpan(c.target)]];
+        const [impls, statuses, setCheck] = abi.decode(["address[]", "bool[]", "bool"], "0x" + c.data.slice(10));
+        rows.push(["inner call", "<code>setImplementationsStatuses(address[],bool[],bool)</code>"]);
+        for (let i = 0; i < impls.length; i++) {
+            rows.push([`implementation[${i}]`, `${addrSpan(impls[i])} <span class="lbl">// status → ${statuses[i] ? "true (whitelisted)" : "false (removed)"}</span>`]);
+        }
+        rows.push(["setCheck", `<span class="val">${setCheck}</span> <span class="lbl">// ${setCheck ? "whitelist check stays enforced" : "WARN: whitelist check disabled"}</span>`]);
+        return rows;
     }
-    return rows;
+    return [["inner call", `<span class="warn">unexpected inner selector ${esc(sel)} — verify</span>`]];
 }
 // Decode a bridged entry (requireToPassMessage / sendMessageToChild / sendMessage) down to the inner
 // marketplace call, so the HTML shows exactly which factory is disabled on which chain.
@@ -123,7 +139,7 @@ function decodeBridged(sel, calldata) {
         [packed] = abi.decode(["bytes"], "0x" + inner.slice(10));
     }
     const calls = unpackMulticall(packed);
-    for (const c of calls) for (const r of decodeInnerFactoryCall(c)) rows.push(r);
+    for (const c of calls) for (const r of decodeInnerCall(c)) rows.push(r);
     return rows;
 }
 
@@ -228,20 +244,23 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--code);padding:.
 <h1>${esc(title)}</h1>
 <p class="meta">Generated from <code>calldata.json</code> &mdash; the same bytes the Forge builder emits, decoded rather than re-encoded.</p>
 
-<div class="box">Seven entries, all <strong>value 0</strong>. Entries 0&ndash;2 are <strong>direct Ethereum</strong> Timelock calls:
+<div class="box">Nine entries, all <strong>value 0</strong>. Entries 0&ndash;2 are <strong>direct Ethereum</strong> Timelock calls:
 (0) set the Tokenomics contract's dispenser manager to the Dispenser proxy <code>0x78Bd94F4…</code>; (1) set the Treasury
 contract's dispenser manager to the same proxy (which authorises it for treasury withdrawals); (2) set that Dispenser
 proxy's pause state to <code>Unpaused</code> (in 0 and 1 the other manager arguments are zero, left unchanged).
 Entries 3&ndash;6 are <strong>bridged</strong> to each chain's governance mediator and retire the Nevermined subscription
 mech factories via <code>setMechFactoryStatuses(…, false)</code>: (3) Gnosis (AMB &rarr; HomeMediator), (4) Polygon
 (FxRoot &rarr; FxGovernorTunnel), (5) Optimism and (6) Base (OP-stack L1CrossDomainMessenger &rarr; OptimismMessenger);
-Base disables two factories (native and USDC), the others one each. Total ETH value is <strong>0</strong>.</div>
+Base disables two factories (native and USDC), the others one each.
+Entries 7&ndash;8 are <strong>bridged</strong> to the Gnosis and Base governance mediators and retire the legacy StakingToken
+implementation from each chain's StakingVerifier via <code>setImplementationsStatuses([impl], [false], true)</code>&mdash;the
+trailing <code>true</code> keeps the implementations whitelist check enforced. Total ETH value is <strong>0</strong>.</div>
 
 <table>
 <tr><th>proposalId</th><td><code>${proposalId}</code></td></tr>
 <tr><th>proposalId (uint)</th><td><code>${ethers.BigNumber.from(proposalId).toString()}</code></td></tr>
 <tr><th>descriptionHash</th><td><code>${descriptionHash}</code></td></tr>
-<tr><th>entries</th><td><span class="val">${entries.length}</span> &mdash; 3 direct L1 + 4 bridged NVM retirement</td></tr>
+<tr><th>entries</th><td><span class="val">${entries.length}</span> &mdash; 3 direct L1 + 4 bridged NVM retirement + 2 bridged verifier retirement</td></tr>
 <tr><th>total value</th><td><span class="val">0</span> wei</td></tr>
 </table>
 

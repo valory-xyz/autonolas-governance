@@ -3,8 +3,9 @@ pragma solidity ^0.8.25;
 
 import {Script, console2} from "forge-std/Script.sol";
 
-/// @title Proposal 20 — Dispenser manager update + unpause, and Nevermined mech-factory retirement
-/// @dev Seven Governor actions, all value 0.
+/// @title Proposal 20 — Dispenser manager update + unpause, Nevermined mech-factory retirement, and
+///        legacy StakingToken implementation retirement
+/// @dev Nine Governor actions, all value 0.
 ///      Ethereum (direct Timelock calls):
 ///        a) Tokenomics.changeManagers(0, 0, DISPENSER_PROXY) — set the Tokenomics dispenser manager to the
 ///           Dispenser proxy 0x78Bd94F4 (zero args leave treasury/depository unchanged).
@@ -14,6 +15,10 @@ import {Script, console2} from "forge-std/Script.sol";
 ///      Gnosis, Polygon, Optimism, Base (bridged to each chain's governance mediator):
 ///        d) MechMarketplace.setMechFactoryStatuses([nvmFactories], [false]) — disable the Nevermined
 ///           subscription mech factories (native and/or USDC) on that chain's marketplace.
+///      Gnosis, Base (bridged to each chain's governance mediator):
+///        e) StakingVerifier.setImplementationsStatuses([legacyImpl], [false], true) — remove the legacy
+///           StakingToken implementation from the verifier whitelist, keeping the implementations check
+///           enabled (setCheck=true leaves implementationsCheck == true, so the whitelist stays enforced).
 ///      Bridge encoding mirrors proposal 17: Gnosis via AMB -> HomeMediator (processMessageFromForeign),
 ///      Polygon via FxRoot -> FxGovernorTunnel, Optimism/Base via OP-stack L1CrossDomainMessenger ->
 ///      OptimismMessenger. The mediators unpack a packed (target, uint96 value, uint32 len, data) buffer.
@@ -50,17 +55,30 @@ contract Proposal20 is Script {
     address internal constant POLYGON_NVM_USDC    = 0x43fB32f25dce34EB76c78C7A42C8F40F84BCD237;
     address internal constant OPTIMISM_NVM_USDC   = 0x02C26437B292D86c5F4F21bbCcE0771948274f84;
 
+    // ---- Staking verifiers and legacy StakingToken implementations to retire (whitelist -> false) ----
+    address internal constant GNOSIS_VERIFIER     = 0x1D59DadE4FAeA7771eC7221420012d413175404C;
+    address internal constant BASE_VERIFIER       = 0x10c5525F77F13b28f42c5626240c001c2D57CAd4;
+    address internal constant GNOSIS_LEGACY_IMPL  = 0x9fFC6B45568Dfb1A6a0d9577c6985B4B7cD46701;
+    address internal constant BASE_LEGACY_IMPL    = 0x64003846B67D66AfdFb03325fa4292b76FCF182F;
+
     // ---- gas params (match proposal 17) ----
     uint32  internal constant OP_MIN_GAS = 2_000_000;
     uint256 internal constant AMB_GAS    = 2_000_000;
 
     string internal constant DESCRIPTION =
-        "Olas protocol maintenance. On Ethereum, three direct Timelock calls complete the staking-incentive Dispenser cutover: the dispenser manager of the Tokenomics contract at 0xc096362fa6f4A4B1a9ea68b1043416f3381ce300 is set to the Dispenser proxy at 0x78Bd94F48CAe623CC74828eCbFEBE3bDF428D83D, the dispenser manager of the Treasury contract at 0xa0DA53447C0f6C4987964d8463da7e6628B30f82 is set to the same Dispenser proxy, and that Dispenser proxy has its pause state set to unpaused. On four chains, the Nevermined subscription mech factories are retired by setting their marketplace allowlist status to false: on Gnosis the native subscription factory at 0x65fd74C29463afe08c879a3020323DD7DF02DA57 on the marketplace at 0x735FAAb1c4Ec41128c367AFb5c3baC73509f70bB; on Base the native and USDC subscription factories at 0x847bBE8b474e0820215f818858e23F5f5591855A and 0x7beD01f8482fF686F025628e7780ca6C1f0559fc on the marketplace at 0xf24eE42edA0fc9b33B7D41B06Ee8ccD2Ef7C5020; on Polygon the USDC subscription factory at 0x43fB32f25dce34EB76c78C7A42C8F40F84BCD237 on the marketplace at 0x343F2B005cF6D70bA610CD9F1F1927049414B582; and on Optimism the USDC subscription factory at 0x02C26437B292D86c5F4F21bbCcE0771948274f84 on the marketplace at 0x46C0D07F55d4F9B5Eed2Fc9680B5953e5fd7b461. The Ethereum calls are direct Timelock calls; the Gnosis, Polygon, Optimism and Base calls are bridged to their governance mediators. Each action carries no value. In accordance with Autonolas DAO Constitution at ipfs://bafybeibrhz6hnxsxcbv7dkzerq4chssotexb276pidzwclbytzj7m4t47u";
+        "Olas protocol maintenance. On Ethereum, three direct Timelock calls complete the staking-incentive Dispenser cutover: the dispenser manager of the Tokenomics contract at 0xc096362fa6f4A4B1a9ea68b1043416f3381ce300 is set to the Dispenser proxy at 0x78Bd94F48CAe623CC74828eCbFEBE3bDF428D83D, the dispenser manager of the Treasury contract at 0xa0DA53447C0f6C4987964d8463da7e6628B30f82 is set to the same Dispenser proxy, and that Dispenser proxy has its pause state set to unpaused. On four chains, the Nevermined subscription mech factories are retired by setting their marketplace allowlist status to false: on Gnosis the native subscription factory at 0x65fd74C29463afe08c879a3020323DD7DF02DA57 on the marketplace at 0x735FAAb1c4Ec41128c367AFb5c3baC73509f70bB; on Base the native and USDC subscription factories at 0x847bBE8b474e0820215f818858e23F5f5591855A and 0x7beD01f8482fF686F025628e7780ca6C1f0559fc on the marketplace at 0xf24eE42edA0fc9b33B7D41B06Ee8ccD2Ef7C5020; on Polygon the USDC subscription factory at 0x43fB32f25dce34EB76c78C7A42C8F40F84BCD237 on the marketplace at 0x343F2B005cF6D70bA610CD9F1F1927049414B582; and on Optimism the USDC subscription factory at 0x02C26437B292D86c5F4F21bbCcE0771948274f84 on the marketplace at 0x46C0D07F55d4F9B5Eed2Fc9680B5953e5fd7b461. On two chains, the legacy StakingToken implementation is retired from the staking verifier whitelist by setting its status to false while keeping the implementations whitelist check enabled: on Gnosis the implementation at 0x9fFC6B45568Dfb1A6a0d9577c6985B4B7cD46701 on the staking verifier at 0x1D59DadE4FAeA7771eC7221420012d413175404C, and on Base the implementation at 0x64003846B67D66AfdFb03325fa4292b76FCF182F on the staking verifier at 0x10c5525F77F13b28f42c5626240c001c2D57CAd4. The Ethereum calls are direct Timelock calls; the Gnosis, Polygon, Optimism and Base calls are bridged to their governance mediators. Each action carries no value. In accordance with Autonolas DAO Constitution at ipfs://bafybeibrhz6hnxsxcbv7dkzerq4chssotexb276pidzwclbytzj7m4t47u";
 
-    // ================= inner-call encoder =================
+    // ================= inner-call encoders =================
     function cDisable(address[] memory factories) internal pure returns (bytes memory) {
         bool[] memory ss = new bool[](factories.length); // all false
         return abi.encodeWithSignature("setMechFactoryStatuses(address[],bool[])", factories, ss);
+    }
+    // Retire a single legacy StakingToken implementation; setCheck=true keeps implementationsCheck enforced
+    // (a false here would disable the whitelist entirely — not intended).
+    function cDisableImpl(address impl) internal pure returns (bytes memory) {
+        address[] memory impls = new address[](1); impls[0] = impl;
+        bool[] memory ss = new bool[](1); // single false
+        return abi.encodeWithSignature("setImplementationsStatuses(address[],bool[],bool)", impls, ss, true);
     }
 
     // ================= bridge wrappers (mirror proposal 17) =================
@@ -100,15 +118,23 @@ contract Proposal20 is Script {
         cs = new Call[](1); cs[0] = Call(BASE_MKT, cDisable(f));
     }
 
+    // ================= per-chain verifier-disable call lists (for destination-leg tests) =================
+    function callsGnosisVerifier() public pure returns (Call[] memory cs) {
+        cs = new Call[](1); cs[0] = Call(GNOSIS_VERIFIER, cDisableImpl(GNOSIS_LEGACY_IMPL));
+    }
+    function callsBaseVerifier() public pure returns (Call[] memory cs) {
+        cs = new Call[](1); cs[0] = Call(BASE_VERIFIER, cDisableImpl(BASE_LEGACY_IMPL));
+    }
+
     // ================= assembly =================
     function buildProposal()
         public
         pure
         returns (address[] memory targets, uint256[] memory values, bytes[] memory calldatas, string memory description)
     {
-        targets = new address[](7);
-        values = new uint256[](7); // all zero
-        calldatas = new bytes[](7);
+        targets = new address[](9);
+        values = new uint256[](9); // all zero
+        calldatas = new bytes[](9);
 
         // [0] Tokenomics: set dispenser manager (treasury + depository args zero -> unchanged)
         targets[0] = TOKENOMICS;
@@ -137,6 +163,14 @@ contract Proposal20 is Script {
         // [6] Base NVM retirement (bridged via OP-stack L1CDM -> OptimismMessenger)
         targets[6] = BASE_L1CDM;
         calldatas[6] = opMsg(BASE_MESSENGER, callsBase());
+
+        // [7] Gnosis legacy StakingToken implementation retirement (bridged via AMB -> HomeMediator)
+        targets[7] = AMB_FOREIGN;
+        calldatas[7] = gnosisMsg(callsGnosisVerifier());
+
+        // [8] Base legacy StakingToken implementation retirement (bridged via OP-stack L1CDM -> OptimismMessenger)
+        targets[8] = BASE_L1CDM;
+        calldatas[8] = opMsg(BASE_MESSENGER, callsBaseVerifier());
 
         description = DESCRIPTION;
     }
