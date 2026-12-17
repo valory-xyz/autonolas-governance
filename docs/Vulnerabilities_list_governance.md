@@ -11,25 +11,19 @@
 | 5 | [totalSupplyLockedAtT function](#5-totalsupplylockedatt-function) | Low |
 | 6 | [getPastTotalSupply function](#6-getpasttotalsupply-function) | Low |
 | 7 | [processMessageFromForeign function](#7-processmessagefromforeign-function) | Informative |
-| 8 | [removeNominee function](#8-removenominee-function) | Medium |
-| 9 | [_addNominee and removeNominee functions](#9-_addnominee-and-removenominee-functions) | Informative |
+| 8 | [removeNominee function](#8-removenominee-function) | Informative |
 | 10 | [voteForNomineeWeights function](#10-votefornomineeweights-function) | Informative |
-| 11 | [removeNominee OwnerOnly revert-data argument order](#11-removenominee-owneronly-revert-data-argument-order) | Informative |
 | 12 | [OLAS mint silent no-op on inflation cap](#12-olas-mint-silent-no-op-on-inflation-cap) | Informative |
 | 13 | [governorDelay and timelock minDelay desynchronization](#13-governordelay-and-timelock-mindelay-desynchronization) | Informative |
 | 14 | [VoteWeighting addNomineeEVM and addNomineeNonEVM are permissionless](#14-voteweighting-addnomineeevm-and-addnomineenonevm-are-permissionless) | Informative |
 | 15 | [ProcessBridgedDataWormhole hardcoded TIMELOCK constant](#15-processbridgeddatawormhole-hardcoded-timelock-constant) | Informative |
 | 16 | [GuardCM setTargetSelectorChainIds does not bound chainId](#16-guardcm-settargetselectorchainids-does-not-bound-chainid) | Informative |
 | 17 | [Cross-chain verifiers do not bound the per-record native value](#17-cross-chain-verifiers-do-not-bound-the-per-record-native-value) | Low |
-| 18 | [VoteWeighting _nomineeRelativeWeight not capped at 1e18](#18-voteweighting-_nomineerelativeweight-not-capped-at-1e18) | Low |
-| 19 | [VoteWeighting removeNominee last-element guard mismatch](#19-voteweighting-removenominee-last-element-guard-mismatch) | Informative |
-| 20 | [VoteWeighting revokeRemovedNomineeVotingPower missing checkpoint advance](#20-voteweighting-revokeremovednomineevotingpower-missing-checkpoint-advance) | Informative |
 | 21 | [GuardCM mapBridgeMediatorL1BridgeParams keyed by L1 address only](#21-guardcm-mapbridgemediatorl1bridgeparams-keyed-by-l1-address-only) | Informative |
 | 22 | [WormholeMessenger single sourceGovernor authentication](#22-wormholemessenger-single-sourcegovernor-authentication) | Informative |
 | 23 | [Timelock deployer-EOA admin bootstrap window](#23-timelock-deployer-eoa-admin-bootstrap-window) | Informative |
 | 24 | [FxERC20 tunnel pairing setters are permissionless one-shots](#24-fxerc20-tunnel-pairing-setters-are-permissionless-one-shots) | Informative |
 | 25 | [Unbounded Governor settings and unchecked Timelock replacement can permanently brick governance](#25-unbounded-governor-settings-and-unchecked-timelock-replacement-can-permanently-brick-governance) | Medium |
-| 26 | [VoteWeighting catch-up cursors do not advance across a multi-year gap](#26-voteweighting-catch-up-cursors-do-not-advance-across-a-multi-year-gap) | Informative |
 | 27 | [Nominees can be added for chains that cannot receive incentives](#27-nominees-can-be-added-for-chains-that-cannot-receive-incentives) | Informative |
 | 28 | [GuardCM does not constrain the value a Timelock schedule carries](#28-guardcm-does-not-constrain-the-value-a-timelock-schedule-carries) | Informative |
 | 29 | [GuardCM authorization is at function-selector granularity](#29-guardcm-authorization-is-at-function-selector-granularity) | Informative |
@@ -286,13 +280,7 @@ incorporating a `chainId` check.
 
 ### 8. `removeNominee` function
 
-**Severity:** Medium
-
-> Raised from **Low** to **Medium** in the internal21 fix-verification round. The original label
-> was set against the orphaned-voting-power reading of this entry; the accounting defect documented
-> below is a permanent checkpoint DoS — once triggered, the weekly `_getSum()` walk reverts and
-> `nomineeRelativeWeightWrite` (and with it the Dispenser reward-distribution path) halts, with no
-> recovery short of redeployment. Medium reflects that impact.
+**Severity:** Informative
 
 In the VoteWeighting contract, the following function is implemented:
 
@@ -321,104 +309,10 @@ the removed nominee, changing its ID at the end of the `removeNominee()` call. I
 important to note that the same ID can correspond to different nominees at different
 times, depending on removals.
 
-Beyond orphaned voting power, `removeNominee()` has a deeper accounting defect
-related to slope and `changesSum` cleanup. When a user votes for a nominee, their slope is
-added to both:
-- `pointsWeight[nomineeHash]` — the nominee's individual weight;
-- `pointsSum` — the total weight across all nominees.
-
-And a scheduled slope change is written to:
-- `changesWeight[nomineeHash][lockEnd]` — cleared on revocation;
-- `changesSum[lockEnd]` — NOT cleared on removal or revocation
-
-`removeNominee()` zeroes the nominee's bias but leaves the slope intact
-(VoteWeighting.sol lines 603–613). It does NOT iterate over voters to clean `changesSum`
-entries. The assumption is that voters will call `revokeRemovedNomineeVotingPower()`
-to clean up.
-
-**Impact scenario (DoS):**
-
-1. Voters allocate weight to nominee N with locks expiring at various future times.
-2. Owner calls `removeNominee(N)` — bias zeroed, slope untouched.
-3. Voters let their veOLAS locks expire WITHOUT calling
-   `revokeRemovedNomineeVotingPower()` (they have no strong economic
-   incentive to do so for a removed nominee).
-4. `changesSum` entries remain permanently — each time `_getSum()` iterates past a
-   lock expiry, it subtracts the phantom slope from the sum.
-5. Over time, `_getSum()` floors at zero via the guard:
-   `if (pt.bias > dBias) { pt.bias -= dBias; } else { pt.bias = 0; pt.slope = 0; }`.
-6. Meanwhile, individual nominee weights (for still-active nominees) do NOT floor at
-   zero — they reflect real votes. So `oldWeight > 0` while `oldSum == 0`.
-7. When owner tries to `removeNominee()` for another nominee:
-   `uint256 newSum = oldSum - oldWeight; // line 611: 0 - X → UNDERFLOW REVERT`
-8. This reverts, making it impossible to remove any more nominees.
-
-`_getSum()` line 237 is also unprotected: `pt.slope -= dSlope;`
-If `changesSum[t] > pt.slope` at a point where `bias > dBias`, `_getSum()` itself
-would revert.
-
-**Practical feasibility:**
-
-- `removeNominee()` requires a governance proposal through GovernorOLAS →
-  Timelock — a rare, deliberate action.
-- Voters of the removed nominee must NOT call
-  `revokeRemovedNomineeVotingPower()`. Voters do have some incentive to
-  revoke (they regain voting power to reallocate), but passive voters who locked
-  OLAS, voted once, and forgot may never do so.
-- Enough time must pass for phantom slopes to drain the sum to zero (locks last up
-  to 4 years).
-- Owner tries to `removeNominee()` for another nominee while `sum == 0` and that
-  nominee's individual `weight > 0`.
-
-**Workarounds (without contract redeployment):**
-
-1. **Voter cleanup before each removal (recommended):** Before submitting a
-   governance proposal for `removeNominee(B)`, identify all voters who voted for
-   previously-removed nominees and haven't revoked (read `VoteForNominee` /
-   `VotingPowerRevoked` events). Contact these voters and ask them to call
-   `revokeRemovedNomineeVotingPower()`. Note that revoke must happen
-   BEFORE the voter's lock expires — if `oldSlope.end > block.timestamp`, full cleanup
-   occurs; if the lock already expired, the `changesSum` entry was already processed
-   and the phantom subtraction is permanent.
-2. **Two-step removal with vote-zeroing:** Request all voters of nominee X to set
-   `weight=0` via `voteForNomineeWeights(X, chainId, 0)` first, which properly
-   cleans up slopes and `changesSum` via the standard vote path. Then
-   `removeNominee(X)` with `oldWeight ≈ 0` avoids underflow.
-3. **Health monitoring:** Deploy off-chain monitoring that tracks `pointsSum` vs. sum of
-   individual `pointsWeight` for all active nominees, plus unrevoked voters for
-   removed nominees and time until their locks expire.
-
-**Status — addressed in the pending VoteWeighting redeployment.** `VoteWeighting` is not
-upgradeable, so the accounting defect is fixed by redeploying the contract; the fix is
-implemented and takes effect once the new VoteWeighting is deployed and adopted via
-governance. In the redeployed contract `removeNominee()` reconciles the aggregate bias,
-the still-active slope, and the removed nominee's future `changesSum` entries, so the
-`_getSum()` underflow / checkpoint-DoS path is closed by construction rather than by
-voter-cleanup discipline. The workarounds above apply only until the new contract is live.
-
-### 9. `_addNominee` and `removeNominee` functions
-
-**Severity:** Informative
-
-In the VoteWeighting contract, the following functions are implemented:
-
-```solidity
-function _addNominee(Nominee memory nominee) internal
-function removeNominee(bytes32 account, uint256 chainId) external
-```
-
-The `removeNominee()` function is designed to remove a nominee from the system, and
-this operation is restricted to the contract owner. On the other hand, `_addNominee()`
-adds a nominee to the system.
-
-In both cases, if a Dispenser is configured, these functions respectively call the
-`addNominee()` and `removeNominee()` methods on the dispenser contract. This ensures
-that the dispenser is kept informed about any nominees being added or removed.
-
-It's highly recommended for the deployer to set up a dispenser contract immediately after
-deploying VoteWeighting and ensure that no nominees were added or removed before
-that. This precaution helps prevent potential synchronization issues between nominees on
-the VoteWeighting and Dispenser contracts.
+The Vote Weighting contract deployed on 2026-12-16 settles the removed nominee's contribution to the
+total weight (bias, slope and scheduled slope changes) inside `removeNominee()`. The accounting defect
+previously described in this entry, and its workarounds, applied to the earlier deployment, which the
+Dispenser no longer uses.
 
 ### 10. `voteForNomineeWeights` function
 
@@ -437,58 +331,6 @@ In case of equality, the voting account is not able to place their weights as
 their veOLAS lock expires in a week. We consider this not to be an issue, as one week
 of time results in a very low voting power addition, and the lock can always be extended
 for longer in order to make a bigger weighting input.
-
-### 11. `removeNominee` `OwnerOnly` revert-data argument order
-
-**Severity:** Informative
-
-In the `VoteWeighting` contract, the `OwnerOnly` custom error is declared as:
-
-```solidity
-/// @param sender Sender address.
-/// @param owner  Required sender address as an owner.
-error OwnerOnly(address sender, address owner);
-```
-
-Two of the three revert sites pass arguments in the declared order `(msg.sender, owner)` —
-correct. The site inside `removeNominee` passes them in the reverse order:
-
-```solidity
-function removeNominee(bytes32 account, uint256 chainId) external {
-    // Check for the contract ownership
-    if (msg.sender != owner) {
-        revert OwnerOnly(owner, msg.sender);   // arguments swapped
-    }
-    ...
-}
-```
-
-**Impact.** Cosmetic / debug-info only. The `revert` fires for the correct condition and
-execution behaviour is unaffected — an unauthorized caller still cannot remove a nominee.
-However, any caller that decodes the revert data from `eth_call` simulations, Tenderly
-traces, or incident-response tooling will observe:
-
-- `sender` field populated with the contract's `owner` address (e.g., the Timelock);
-- `owner` field populated with the unauthorized `msg.sender`.
-
-i.e. the opposite of the declared semantics. This can confuse automated tooling or a
-human reading a trace when triaging a failed `removeNominee` call.
-
-**Status — addressed in the pending VoteWeighting redeployment.** `VoteWeighting` is not
-upgradeable, so this is fixed by redeploying the contract. A redeploy is already being
-carried out to close the entry #8 accounting defect; the `OwnerOnly(sender, owner)`
-argument order is corrected in that redeployment and takes effect once the new contract is
-deployed and adopted via governance.
-
-**Mitigation / guidance for tooling.** Any tool that decodes `OwnerOnly` reverts
-originating from `VoteWeighting` should be aware that when the revert originates from
-`removeNominee` specifically, the two address fields are reported in reversed order
-relative to the error declaration. The two other call sites
-(`changeOwner`-style paths in the contract) report arguments in the declared order.
-A simple defensive approach is to treat both `(a, b)` and `(b, a)` as valid sender/owner
-pairings when decoding reverts from this contract, and to compare both candidates
-against the known owner address. The two call sites that do report arguments in the
-declared order are `changeOwner` and `changeDispenser`.
 
 ### 12. OLAS `mint` silent no-op on inflation cap
 
@@ -647,7 +489,7 @@ This differs from the upstream Curve `GaugeController.add_gauge` design, which i
 
 **Impact / griefing surface.**
 
-- **Unbounded array growth.** Each successful add appends to the `setNominees` array. The array only ever shrinks via owner-driven `removeNominee`. An attacker can register an arbitrary number of distinct nominees (each `(account, chainId)` pair must be unique, but the attacker can vary either field freely), inflating `setNominees.length` and increasing the cost of any iteration over it.
+- **Unbounded array growth.** Each successful add appends to the `setNominees` array. The array only ever shrinks via owner-driven `removeNominee`. An attacker can register an arbitrary number of distinct nominees (each `(account, chainId)` pair must be unique and `chainId` must have a configured deposit processor, but `account` can be varied freely), inflating `setNominees.length` and increasing the cost of any iteration over it.
 - **`IDispenser.addNominee` side-effects.** Each `addNominee*` call also invokes `IDispenser.addNominee()` if a Dispenser is configured, which may cause state changes in the Dispenser contract (cost paid by the attacker on L1 gas, but persistent on the Dispenser side).
 - **Misleading nominees.** An attacker can register nominees with names / chain-ids designed to confuse front-end users into voting for the wrong target. The attacker does not gain emissions directly (those still require `veOLAS` voters to allocate weight), but social-engineering attacks on the voter UI become easier.
 
@@ -658,8 +500,8 @@ The practical economic impact is bounded: emissions still require veOLAS voting 
 **Mitigation / guidance for operators.**
 
 1. **Off-chain spam filter on the voter UI.** Front-ends that surface the nominee list should filter / rank entries (e.g., by whether the nominee has received any non-attacker votes, or by `(account, chainId)` allowlist), so spam nominees are not equally visible alongside legitimate ones.
-2. **Off-chain monitoring of `AddNomineeHash` event volume.** Set an alert on unusual rate of nominee additions. A sudden burst is the cheap signal of a griefing campaign and triggers the cleanup path below.
-3. **Periodic owner cleanup.** When spam is detected, the owner (Timelock) can `removeNominee` the spam entries. Note that `removeNominee` orphans voting power (entry #8) and has the slope-drift side-effect (entry #8 sub-finding) — the cleanup should be scheduled rather than reactive, and combined with voter cleanup as described in #8.
+2. **Off-chain monitoring of `AddNominee` event volume.** Set an alert on unusual rate of nominee additions. A sudden burst is the cheap signal of a griefing campaign and triggers the cleanup path below.
+3. **Periodic owner cleanup.** When spam is detected, the owner (Timelock) can `removeNominee` the spam entries. Note that `removeNominee` leaves voters' voting power allocated until they revoke it (entry #8), so cleanups should be scheduled and announced rather than reactive.
 4. **Optional code-level cap.** If griefing becomes a sustained problem, a future redeploy could add `if (setNominees.length >= MAX_NOMINEES) revert TooManyNominees();` at the top of `_addNominee`. This is not necessary today.
 
 ### 15. `ProcessBridgedDataWormhole` hardcoded `TIMELOCK` constant
@@ -734,72 +576,6 @@ Distinct from the top-level `value` checks already present on the Arbitrum / Wor
 2. **Off-chain calldata review** of any CM-scheduled bridged batch should inspect the per-record `value` field even though the on-chain verifier does not. Any non-zero per-record `value` on a non-payable target selector is a red flag.
 
 **Fix on redeploy.** In `_verifyBridgedData`, read the 12-byte per-record `value` and require it to be `0` for non-payable allowlisted selectors (mirror the Arbitrum verifier's `l2CallValue == 0` check), or add a per-target `value` bound.
-
-### 18. `VoteWeighting` `_nomineeRelativeWeight` not capped at `1e18`
-
-**Severity:** Low
-
-In the `VoteWeighting` contract, the following internal function is implemented (docstrings around lines 414 and 437 promise "not more than 1.0"):
-
-```solidity
-function _nomineeRelativeWeight(bytes32 account, uint256 chainId, uint256 time)
-    internal view returns (uint256 weight, uint256 totalSum)
-{
-    // ...
-    weight = 1e18 * nomineeWeight / totalSum;
-    // no clamp
-}
-```
-
-The function's own docstring promises `weight <= 1e18`. When `totalSum` under-counts relative to a surviving nominee's `nomineeWeight` — which can happen via the removal-accounting drift documented in entry #8 — the result exceeds `1e18`, violating the contract's own stated invariant.
-
-**Impact — cross-contract seam.** This view is consumed by the off-repo incentive distributor (`Dispenser`) to split staking incentives across nominees. A returned value `> 1e18` at the Dispenser leads to **over-allocation** of staking incentives to that nominee vs. the design (each nominee should receive at most 100 % of the epoch pot). The trigger condition is the removal-accounting drift, so the exposure follows the same feasibility profile as entry #8 (owner-scoped rare action + passive-voter follow-through). Discovered in the internal20 manual re-audit.
-
-**Status — addressed in the pending VoteWeighting redeployment.** `VoteWeighting` is not upgradeable, so this is fixed by redeploying the contract; the clamp described below is implemented and takes effect once the new VoteWeighting is deployed and adopted via governance. Until then, the same voter-cleanup discipline that mitigates entry #8 (voter revoke / vote-zeroing before each `removeNominee`) also prevents the `totalSum` drift that would take `_nomineeRelativeWeight` above `1e18`.
-
-**Mitigation / guidance for the Dispenser integrator.** The staking-incentive distributor should treat `_nomineeRelativeWeight` as a value in `[0, 1e18]` and clamp defensively on its side (`if (w > 1e18) w = 1e18;`) before using it as a fractional multiplier. This is defence in depth against the same accounting-drift condition that mitigates #8 operationally.
-
-**Fix on redeploy.** Clamp at the return site: `if (weight > 1e18) weight = 1e18;`. Independent of the deeper entry #8 accounting fix — the clamp is defence in depth for the Dispenser consumer.
-
-### 19. `VoteWeighting` `removeNominee` last-element guard mismatch
-
-**Severity:** Informative
-
-In the `VoteWeighting` contract, `removeNominee` performs a swap-and-pop over `setNominees`. The intent — stated by the code comment at approximately line 623 — is to skip the swap when removing the last element of the array. The guard implementing that intent uses `if (numNominees > 1)` when it should use `if (id != numNominees)`.
-
-Removing the **last** of ≥ 2 nominees still enters the swap-and-pop branch (`numNominees > 1` is true). Traced on `[sentinel, A, B]` removing `B (id = 2)`:
-
-- line 627 re-reads `setNominees[2] = B`;
-- line 628 recomputes `hash(B)`;
-- line 629 sets `mapNomineeIds[hash(B)] = 2` — **re-writing the value that line 620 had correctly zeroed**;
-- line 633 pops the array.
-
-Post-state: the removed nominee is present in both `mapRemovedNominees` (≠ 0) and `mapNomineeIds` (= its old id, now dangling past the array end).
-
-**Impact — view-only.** `getNomineeId` / `getNextAllowedVotingTimes` (which key existence off `mapNomineeIds == 0`) return stale data to off-chain consumers. Every on-chain value-bearing path is independently guarded by `mapRemovedNominees` (re-add blocked at line 301, voting blocked at line 479, `getNominee(staleId)` reverts on the length bound at line 766), so the dangling entry **cannot be chained into a fund/vote effect**. The on-chain state is genuinely wrong; the downstream guardrails prevent any exploitable consequence. Discovered in the internal20 manual re-audit.
-
-**Status — addressed in the pending VoteWeighting redeployment.** `VoteWeighting` is not upgradeable, so this is fixed by redeploying the contract; the guard change described below is implemented and takes effect once the new VoteWeighting is deployed and adopted via governance.
-
-**Mitigation / guidance for tooling.** Off-chain consumers reading `mapNomineeIds` should additionally check `mapRemovedNominees` before treating a returned id as active — matching the on-chain guard set that already gates any value-bearing effect.
-
-**Fix on redeploy.** Change the guard to `if (id != numNominees)` so removing the last element skips the swap-write branch and does not re-populate `mapNomineeIds` for the just-removed nominee.
-
-### 20. `VoteWeighting` `revokeRemovedNomineeVotingPower` missing checkpoint advance
-
-**Severity:** Informative
-
-In the `VoteWeighting` contract, `revokeRemovedNomineeVotingPower` (around lines 666–668) writes `pointsSum` / `pointsWeight` slope via `_maxAndSub` **without first calling** `_getSum()` / `_getWeight()` to advance the slot to `nextTime`. The peer function `voteForNomineeWeights` correctly performs those advances at lines 533–534.
-
-**Impact.** If `revokeRemovedNomineeVotingPower` runs in a week later than the last checkpoint, the target `nextTime` slot is stale (0), so `_maxAndSub(0, oldSlope.slope)` floors to `0` and the voter's slope removal is silently lost — while `changesSum[oldSlope.end] -= oldSlope.slope` (around line 674) still executes. A residual slope then over-decays the sum until natural expiry. (Line 674 itself cannot underflow: the voter's own contribution is present and guarded by `oldSlope.end > block.timestamp`.) The net effect is **gauge-weight accounting drift — no funds, no DoS, self-converging** once the phantom slope decays. Compounds the same class of accounting seam that entry #8 describes. Discovered in the internal20 manual re-audit.
-
-**Status — addressed in the pending VoteWeighting redeployment.** `VoteWeighting` is not upgradeable, so this is fixed by redeploying the contract; the fix described below is implemented and takes effect once the new VoteWeighting is deployed and adopted via governance. The shipped design differs from the original recommendation: rather than advancing the checkpoint inside revoke, the redeployed `removeNominee` fully reconciles the aggregate, which removes the stale-slot condition by construction (see **Fix on redeploy** below).
-
-**Mitigation / guidance for voters.** A voter intending to revoke should either:
-
-1. Call `revokeRemovedNomineeVotingPower` in the same week as the removal, before the checkpoint slot goes stale; or
-2. First force a checkpoint advance to `nextTime` by calling a state-writing function on `VoteWeighting` that runs `_getSum()` / `_getWeight()` in the same transaction context (e.g., voting on an existing active nominee), before invoking the revoke.
-
-**Fix on redeploy (as shipped).** The redeployed `removeNominee` fully reconciles the aggregate for a removed nominee — bias, still-active slope, and its future `changesSum` entries — inside the removal itself. `revokeRemovedNomineeVotingPower` is therefore reduced to pure per-user bookkeeping (release the caller's `voteUserSlopes` / `voteUserPower` and emit the event) and deliberately does **not** touch `pointsSum` / `pointsWeight` / `changesSum` / `changesWeight` again. Because the aggregate is already settled at removal time, there is no stale next-week checkpoint slot left to advance — so the missing `_getSum()` / `_getWeight()` advance is resolved **by construction**, not by mirroring `voteForNomineeWeights` (which here would double-subtract the removed nominee's slope).
 
 ### 21. `GuardCM` `mapBridgeMediatorL1BridgeParams` keyed by L1 address only
 
@@ -925,26 +701,6 @@ Medium records.
 [^3]: This function is not currently used in any of the Autonolas on-chain contracts, thus this vulnerability identifies a smart contract that fails to deliver promised returns but doesn't lose value.
 [^4]: When voting via veOLAS, the incorrect value is returned as a read-only value, thus this could be declared as a Low severity. However, if there are consequences due to incorrect voting failure, then it is a potential damage to the DAO members, and then the severity is Medium.
 
-### 26. `VoteWeighting` catch-up cursors do not advance across a multi-year gap
-
-**Severity:** Informative
-
-Before [PR #245](https://github.com/valory-xyz/autonolas-governance/pull/245), `_getSum()` and `_getWeight()` walked at most `MAX_NUM_WEEKS = 250` weeks per call and persisted their cursors only when the walk reached a weekly boundary strictly after `block.timestamp`.
-
-If a cursor was **250 weeks or more** behind the current timestamp, the walk exhausted its iterations without passing the present. The stored cursor remained unchanged, so subsequent calls replayed the same window instead of completing catch-up.
-
-This affected both the aggregate cursor, `timeSum`, and each nominee's `timeWeight`. A nominee's cursor could become stale even while regular aggregate checkpoints kept `timeSum` current. The condition therefore did not require inactivity across the whole protocol.
-
-**Severity rationale.** Reaching the condition required the affected cursor to remain uncheckpointed for at least 250 weeks. Checkpointing the aggregate and the relevant nominees before that horizon prevented it.
-
-**Fixed in source for redeployment.** PR #245 adds a fast-forward to both functions. If the cursor remains at or behind `block.timestamp` after the bounded walk, the function writes `Point(0, 0)` at the next weekly boundary and moves the cursor there.
-
-This relies on consistent starting accounting: relevant updates checkpoint first, and the maximum veOLAS lock duration is shorter than 250 weeks, so contributions represented by the stale point have expired. It does not repair previously corrupted accounting.
-
-VoteWeighting is immutable; the source fix does not update the live deployment.
-
-Item 8 describes the separate `removeNominee` slope and `changesSum` accounting defect, which can revert the checkpoint walk or a later removal. The cursor defect completes the walk without advancing its cursor. The two defects are independent.
-
 ### 27. Nominees can be added for chains that cannot receive incentives
 
 **Severity:** Informative
@@ -955,18 +711,16 @@ Before [PR #245](https://github.com/valory-xyz/autonolas-governance/pull/245), V
 
 A nominee on an unsupported chain could receive voting weight, but its incentives could not be delivered. A claim including that nominee reverted on L1 before dispatch. The caller could omit it and claim for other nominees. Weight allocated to the unsupported nominee remained unclaimable and diluted the relative weights of other nominees, at the cost of the voter's own voting power.
 
-**Fixed in source for redeployment.** PR #245 adds two checks to the shared `_addNominee` helper, covering EVM and non-EVM registration when a dispenser is configured:
+**Deployed on 2026-12-16.** PR #245 adds two checks to the shared `_addNominee` helper, covering EVM and non-EVM registration when a dispenser is configured:
 
 - Revert `NoDepositProcessor(chainId)` if the dispenser's processor address for that chain is zero.
 - Revert `RetainerOnForeignChain(account, chainId)` if the nominee matches the dispenser's retainer but uses a chain id other than `block.chainid`.
 
-Both checks are skipped when the dispenser address is zero.
+The deployed contract is bound to its Dispenser at construction, so both checks always apply.
 
 The processor check verifies that a nonzero address is configured; it does not establish that the processor is functional or correctly configured. These checks apply at registration and do not continuously validate later configuration changes.
 
 Configure deposit processors before registering nominees. Dispenser implementations must retain the `mapChainIdDepositProcessors` and `retainer` getters.
-
-VoteWeighting is immutable; the source fix does not update the live deployment.
 
 ### 28. GuardCM does not constrain the value a Timelock schedule carries
 
@@ -1063,9 +817,8 @@ a batch and claim for healthy nominees separately.
 
 Voters can redirect their votes after the voting delay. Governance can remove nominees through
 VoteWeighting's owner-controlled removal process. Removal is restricted near epoch end and takes effect
-at a weekly boundary; it does not recover historical allocations. Before using removal on an existing
-deployment, account for the risks described in items [8](#8-removenominee-function) and
-[19](#19-voteweighting-removenominee-last-element-guard-mismatch). Removal is terminal for that
+at a weekly boundary; it does not recover historical allocations. Removal leaves voters'
+voting power allocated to the removed nominee until they revoke it (item [8](#8-removenominee-function)). Removal is terminal for that
 address/chain pair, even if its factory registration is later re-enabled; it does not prevent nomination
 of a different address. An instance that remains nominated may become claimable again if its recorded
 deployer re-enables it; factory ownership alone does not grant that permission.
@@ -1077,8 +830,6 @@ treatment of previously validated queued allocations.
 Item [27](#27-nominees-can-be-added-for-chains-that-cannot-receive-incentives) covers the separate
 chain-processor registration check. A configured processor does not establish that a nominee is an
 eligible staking instance.
-
-<a name="29-voteweighting-relative-weight-at-an-exact-weekly-boundary-includes-the-next-periods-votes"></a>
 
 ### 32. `VoteWeighting` relative weight at an exact weekly boundary includes the next period's votes
 
