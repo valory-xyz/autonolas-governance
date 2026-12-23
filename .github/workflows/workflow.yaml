@@ -10,6 +10,11 @@ on:
       - main
   pull_request:
 
+# Least-privilege default for all jobs (lint/compile/test, gitleaks scan,
+# status aggregation). None needs write access to repo contents.
+permissions:
+  contents: read
+
 jobs:
   build:
     continue-on-error: False
