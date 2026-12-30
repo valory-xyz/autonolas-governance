@@ -25,6 +25,10 @@ Maintenance of the Olas staking mechanism ([AIP-4](https://github.com/valory-xyz
 | Arbitrum | 10, 11 | retryable tickets | 1 | 0 |
 | Robinhood | 12 | retryable ticket | 0 | 3 |
 
+## Status — submitted on-chain
+
+Submitted to GovernorOLAS `0x060D0CBdDFb0498d610E2EF55C01516B5B1251E6` on **2026-12-30 16:10:59 UTC**, tx [`0x1f5e7991…adbceb`](https://etherscan.io/tx/0x1f5e799164f67961f3db77ca631de8340fc4332b4942897bdcd3e49d19adbceb), block 26744224. The on-chain proposalId equals the one above. Voting runs from block 26757316 (about 1 January 2027, 12:10 UTC) to block 26776951 (about 4 January 2027, 06:05 UTC).
+
 ## Effect
 
 - **Verifier limits** apply when a staking contract is created. They do not change contracts that already exist.
